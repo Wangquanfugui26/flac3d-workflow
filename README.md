@@ -1,6 +1,6 @@
 # flac3d-workflow
 
-**[岩土工作台 0.4 使用指南](docs/desktop.md)** · 安装后运行 `flac3d-desktop`。内置四级边坡、矩形巷道、参数编辑、云图和计算步回放。
+**[岩土工作台 0.5 使用指南](docs/desktop.md)** · 安装后运行 `flac3d-desktop`。支持 DXF、CSV 和图片标定描线，内置四级边坡、矩形巷道、参数编辑、云图和计算步回放。
 
 [English guide](README.en.md) · [GitHub](https://github.com/Wangquanfugui26/flac3d-workflow)
 

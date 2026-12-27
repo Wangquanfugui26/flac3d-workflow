@@ -1,6 +1,6 @@
 # flac3d-workflow
 
-**[Desktop workbench 0.4](docs/desktop.md)** · Run `flac3d-desktop` after installation. Includes editable slope and roadway examples, section plots and cycle-based replay. The UI is in Chinese.
+**[Desktop workbench 0.5](docs/desktop.md)** · Run `flac3d-desktop` after installation. Import a DXF surface, XY/XZ table or calibrated raster tracing. Includes editable slope and roadway examples, section plots and cycle-based replay. The UI is in Chinese.
 
 [Solver interface](docs/architecture.md) · Only FLAC3D is connected. Use `--solver flac3d` and `--executable` or keep your existing commands.
 
