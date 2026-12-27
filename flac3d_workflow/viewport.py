@@ -1,0 +1,351 @@
+"""Desktop rendering and field scales. All coordinates are local model metres."""
+
+import math
+import re
+import tkinter as tk
+from tkinter import colorchooser, ttk
+
+import numpy as np
+
+from .core.grid import extrude, preview
+
+VIEWS = {
+    "中剖面": None,
+    "轴测": (30, 24),
+    "正视 −Y": (0, 0),
+    "背视 +Y": (180, 0),
+    "左视 −X": (-90, 0),
+    "右视 +X": (90, 0),
+    "俯视 +Z": (0, 90),
+    "仰视 −Z": (0, -90),
+}
+LAYERS = ("总位移", "剪应变增量", "塑性状态", "竖向位移")
+FLAGS = ("#dce6ed", "#95a5b6", "#008d85", "#efa936", "#993a65")
+RAMPS = {
+    "彩虹": ("#0000cd", "#0099ff", "#00ffff", "#00cc66", "#ffff00", "#ff8800", "#df0000"),
+    "蓝白红": ("#163b97", "#64bfff", "#f9faf9", "#ff9854", "#ac1325"),
+    "热度": ("#fcf3dc", "#fbbe58", "#e8583e", "#741a4b"),
+    "青蓝": ("#e5f6f1", "#61c4bd", "#147592", "#1c3061"),
+}
+DASH = {"实线": (), "虚线": (5, 4), "点线": (1, 4)}
+THEMES = {"深色": ("#192634", "#497e95", "#334858"), "白色": ("#ffffff", "#6596ae", "#dce4eb")}
+FONT = "Microsoft YaHei UI"
+
+
+def rgb(code):
+    return np.array(tuple(bytes.fromhex(code[1:])))
+
+
+def hex_color(vals):
+    return "#%02x%02x%02x" % tuple(np.clip(vals, 0, 255).astype(int))
+
+
+def palette(colors, count):
+    v = np.linspace(0, 1, count)
+    stops = np.linspace(0, 1, len(colors))
+    return [
+        hex_color(row)
+        for row in np.stack(
+            [np.interp(v, stops, channel) for channel in np.array([rgb(c) for c in colors]).T], axis=1
+        )
+    ]
+
+
+def rotate(angles):
+    a, b = map(math.radians, angles)
+    x, y, u, v = math.cos(a), math.sin(a), math.cos(b), math.sin(b)
+    return np.array([[x, y, 0], [-y * v, x * v, u], [y * u, -x * u, v]])
+
+
+def ridges(faces):
+    """Return per-face edges at sharp bends so the unshaded legend stays accurate."""
+    n = np.cross(faces[:, 1] - faces[:, 0], faces[:, 2] - faces[:, 0])
+    n /= np.maximum(np.linalg.norm(n, axis=1)[:, None], 1e-12)
+    pending = {}
+    out = {}
+    for i, quad in enumerate(faces.tolist()):
+        for j in range(4):
+            a, b = tuple(quad[j - 1]), tuple(quad[j])
+            other = pending.pop((b, a), None)
+            if other is None:
+                pending[a, b] = i, j
+            else:
+                u, v = other
+                if n[i] @ n[u] < 0.94:
+                    out.setdefault(i, []).append(j)
+                    out.setdefault(u, []).append(v)
+    return out
+
+
+def read_volume(path):
+    if not path.is_file():
+        return None
+    with np.load(path, allow_pickle=False) as src:
+        vol = {k: src[k] for k in ("faces", "values", "final")}
+    n = len(vol["faces"])
+    if not n or any(
+        vol[k].shape != shape or not np.isfinite(vol[k]).all()
+        for k, shape in (("faces", (n, 4, 3)), ("values", (31, n, 4)), ("final", (n, 4)))
+    ):
+        raise ValueError("三维外表面记录不完整")
+    for field in (vol["values"], vol["final"]):
+        flags = field[..., 2]
+        if (
+            np.any(field[..., :2] < 0)
+            or np.any(flags < 0)
+            or np.any(flags > 4)
+            or np.any(flags != flags.astype(int))
+        ):
+            raise ValueError("无效的三维单元值")
+    return vol
+
+
+class ViewTools:
+    def setup_view(self, strip):
+        self.colors = THEMES["深色"]
+        self.pattern = "实线"
+        self.ramp = "彩虹"
+        self.custom = RAMPS["彩虹"]
+        self.divisions = 12
+        self.limits = {}
+        self.view = tk.StringVar(value="中剖面")
+        self.angle = self.volume = self.solid = None
+        self.last_faces = None
+        cb = ttk.Combobox(
+            strip,
+            textvariable=self.view,
+            state="readonly",
+            values=list(VIEWS),
+            width=9,
+            font=(FONT, -13),
+        )
+        cb.pack(side="right", padx=4)
+        cb.bind("<<ComboboxSelected>>", lambda e: self.change_view(self.view.get()))
+        self.camera = cb
+        shortcuts = tk.Frame(strip, bg=strip["bg"])
+        for name, key in zip(("前", "后", "左", "右", "顶", "底"), list(VIEWS)[2:]):
+            tk.Button(
+                shortcuts,
+                text=name,
+                width=2,
+                bd=0,
+                relief="flat",
+                bg="#f4f6f8",
+                fg="#203953",
+                font=(FONT, -12),
+                command=lambda k=key: self.change_view(k),
+            ).pack(side="left", padx=1, ipady=1)
+
+        def resize(e):
+            if e.width > 825:
+                shortcuts.pack(side="right", padx=3)
+            else:
+                shortcuts.pack_forget()
+
+        strip.bind("<Configure>", resize)
+        self.box = None
+
+    def change_view(self, key):
+        if key != "中剖面" and self.mode and self.volume is None:
+            self.status.configure(text="旧记录缺少三维外表面，请重新计算")
+            key = "中剖面"
+        self.view.set(key)
+        self.angle = VIEWS[key]
+        self.fit()
+
+    def open_3d(self):
+        self.change_view("轴测" if self.angle is None else "中剖面")
+
+    def appearance(self):
+        if self.box is not None and self.box.winfo_exists():
+            self.box.lift()
+            return
+        self.stop()
+        box = self.box = tk.Toplevel(self.win)
+        box.title("显示设置")
+        box.transient(self.win)
+        box.resizable(False, False)
+        box.grab_set()
+        body = ttk.Frame(box, padding=12)
+        body.pack()
+
+        def caption(i, text):
+            ttk.Label(body, text=text).grid(row=i, column=0, sticky="w", padx=3, pady=4)
+
+        def combo(i, text, options, value):
+            caption(i, text)
+            item = ttk.Combobox(body, values=list(options), state="readonly", width=19)
+            item.set(value)
+            item.grid(row=i, column=1, columnspan=2, sticky="ew")
+            return item
+
+        swatches = []
+
+        def pick(b):
+            value = colorchooser.askcolor(b["bg"], parent=box)[1]
+            if value:
+                b.configure(bg=value)
+
+        def theme(name):
+            for b, v in zip(swatches, THEMES[name]):
+                b.configure(bg=v)
+
+        caption(0, "视窗预设")
+        for i, k in enumerate(THEMES, 1):
+            ttk.Button(body, text=k, command=lambda k=k: theme(k)).grid(row=0, column=i, sticky="ew")
+        for i, (k, color) in enumerate(zip(("背景", "几何模型", "坐标网格"), self.colors), 1):
+            caption(i, k)
+            b = tk.Button(body, bg=color, height=1, bd=1, relief="solid")
+            b.configure(command=lambda b=b: pick(b))
+            b.grid(row=i, column=1, columnspan=2, sticky="ew", pady=2)
+            swatches.append(b)
+        lines = combo(4, "网格样式", [*DASH, "关闭"], self.pattern if self.grid.get() else "关闭")
+        style = combo(5, "数值色阶", [*RAMPS, "自定义"], self.ramp)
+        caption(6, "自定义色标   低 → 高")
+        custom = ttk.Entry(body, width=37)
+        custom.insert(0, " ".join(self.custom))
+        custom.grid(row=7, column=0, columnspan=3, sticky="ew")
+        steps = combo(8, "分级数", (6, 8, 10, 12, 16, 20, 32, 64, 128), self.divisions)
+        layer = self.layer if self.layer != 2 else 0
+
+        def bounds(*_):
+            for entry, val in zip((low, high), self.limits.get(LAYERS.index(field.get()), ("", ""))):
+                entry.delete(0, "end")
+                entry.insert(0, val)
+
+        field = combo(9, "范围所属变量", [LAYERS[i] for i in (0, 1, 3)], LAYERS[layer])
+        field.bind("<<ComboboxSelected>>", bounds)
+        caption(10, "最小 / 最大")
+        low, high = ttk.Entry(body, width=10), ttk.Entry(body, width=10)
+        low.grid(row=10, column=1)
+        high.grid(row=10, column=2)
+        bounds()
+        msg = ttk.Label(body, text="上下限同时留空为自动范围。位移单位 mm。")
+        msg.grid(row=11, column=0, columnspan=3, pady=8)
+
+        def apply(close=False):
+            k = LAYERS.index(field.get())
+            vals = custom.get().split()
+            if not 2 <= len(vals) <= 24 or any(not re.fullmatch("#[0-9a-fA-F]{6}", v) for v in vals):
+                msg.configure(text="请输入 2–24 个 #RRGGBB 颜色，用空格隔开")
+                return
+            if low.get() or high.get():
+                try:
+                    a, b = float(low.get()), float(high.get())
+                    if not a < b or not math.isfinite(b - a):
+                        raise ValueError
+                except ValueError:
+                    msg.configure(text="请输入有效范围，最小值必须小于最大值")
+                    return
+                self.limits[k] = (a, b)
+            else:
+                self.limits.pop(k, None)
+            self.colors = tuple(b["bg"] for b in swatches)
+            self.grid.set(lines.get() != "关闭")
+            if self.grid.get():
+                self.pattern = lines.get()
+            self.ramp, self.custom, self.divisions = style.get(), tuple(vals), int(steps.get())
+            self.draw()
+            msg.configure(text="已应用")
+            if close:
+                box.destroy()
+
+        for i, (name, cmd) in enumerate(
+            [("应用", apply), ("确定", lambda: apply(True)), ("关闭", box.destroy)]
+        ):
+            ttk.Button(body, text=name, command=cmd).grid(row=12, column=i, sticky="ew")
+
+    def field_scale(self, data):
+        layer = self.layer
+        series = data["values"] if self.mode == 2 else data["final"][None]
+        values = series[self.slider.get() if self.mode == 2 else 0, :, layer]
+        if layer == 2:
+            return np.array(FLAGS)[values.astype(int)], None
+        limit = float(np.abs(series[:, :, layer]).max())
+        lo, hi = self.limits.get(layer, (-limit if layer == 3 else 0, limit))
+        ramp = palette(RAMPS.get(self.ramp, self.custom), self.divisions)
+        indices = (
+            ((values.astype(float).clip(lo, hi) - lo) / max(hi - lo, 1e-30) * len(ramp))
+            .clip(0, len(ramp) - 1)
+            .astype(int)
+        )
+        return np.array(ramp)[indices], (ramp, lo, hi)
+
+    def legend(self, w, h, key):
+        c = self.canvas
+        if key is None:
+            for i, name in enumerate(("弹性", "曾屈服", "剪切", "拉伸", "剪拉")):
+                x = w / 2 - 192 + i * 81
+                c.create_rectangle(x, h - 44, x + 14, h - 30, fill=FLAGS[i], outline="#6f818b")
+                c.create_text(x + 20, h - 37, text=name, fill=self.ink, anchor="w")
+            return
+        ramp, lo, hi = key
+        x = w - 110
+        bottom = h - 82
+        length = bottom - 72
+        unit = " (mm)" if self.layer in (0, 3) else ""
+        c.create_text(
+            x - 3, 49, text=LAYERS[self.layer] + unit, anchor="w", fill=self.ink, font=(FONT, -12)
+        )
+        if lo == hi:
+            ramp = ramp[:1]
+        for i, color in enumerate(ramp):
+            y = bottom - i * length / len(ramp)
+            c.create_rectangle(x, y, x + 17, y - length / len(ramp), fill=color, outline="")
+        stride = max(1, math.ceil(19 * len(ramp) / max(length, 1)))
+        ticks = range(0, len(ramp) + 1, stride) if lo != hi else [0]
+        for i in sorted(set(ticks) | {len(ramp)}):
+            if 0 < len(ramp) - i < stride and i:
+                continue
+            y = bottom - i * length / len(ramp)
+            c.create_line(x + 17, y, x + 22, y, fill=self.ink)
+            c.create_text(
+                x + 26,
+                y,
+                text=f"{lo + (hi - lo) * i / len(ramp):.4g}",
+                anchor="w",
+                fill=self.ink,
+                font=("Consolas", -12),
+            )
+
+    def render_solid(self, p, w, h, colors):
+        if not self.mode and self.solid is None:
+            self.solid = extrude(preview(p), 2 if isinstance(p, dict) else p.depth)
+        faces = self.volume["faces"] if self.mode else self.solid
+        basis = rotate(self.angle)
+        xyz = faces.reshape(-1, 3)
+        pts = (faces - (xyz.min(0) + xyz.max(0)) / 2) @ basis.T
+        span = np.ptp(pts.reshape(-1, 3), axis=0)
+        rw = w - (115 if self.mode else 0)
+        s = self.scale = min((rw - 95) / max(span[0], 0.01), (h - 138) / max(span[1], 0.01)) * self.zoom
+        normal = np.cross(pts[:, 1] - pts[:, 0], pts[:, 2] - pts[:, 0])
+        ids = np.flatnonzero(normal[:, 2] > 1e-9)
+        ids = ids[np.argsort(pts[ids, :, 2].mean(axis=1))]
+        xy = pts[ids, :, :2] * [s, -s] + [rw / 2 + self.pan[0], h / 2 + self.pan[1]]
+        if colors is None:
+            n = normal[ids]
+            light = (n / np.linalg.norm(n, axis=1)[:, None]) @ [-0.32, 0.56, 0.76]
+            shades = [hex_color(rgb(self.colors[1]) * (0.68 + 0.48 * t / 32)) for t in range(-32, 33)]
+            fills = [shades[32 + round(t * 32)] for t in light]
+        else:
+            fills = colors[ids]
+        if self.last_faces is not faces:
+            self.ridges = ridges(faces)
+            self.last_faces = faces
+        self.paint(xy, fills, ids)
+        c = self.canvas
+        for (dx, dy, _), k, col in zip(basis.T, "XYZ", ("#e46244", "#20a166", "#3890ea")):
+            if dx * dx + dy * dy < 0.01:
+                continue
+            c.create_line(56, h - 56, 56 + dx * 31, h - 56 - dy * 31, width=2, arrow="last", fill=col)
+            c.create_text(56 + dx * 42, h - 56 - dy * 42, text=k, fill=col)
+
+    def paint(self, polys, colors, ids=None):
+        edge = self.mesh.get()
+        for i, (poly, color) in enumerate(zip(polys.reshape(-1, 8).tolist(), colors)):
+            self.canvas.create_polygon(poly, fill=color, outline="#425769" if edge else color)
+            if ids is not None and not edge:
+                for j in self.ridges.get(ids[i], ()):
+                    self.canvas.create_line(
+                        poly[2 * j - 2], poly[2 * j - 1], poly[2 * j], poly[2 * j + 1], fill="#354c61"
+                    )

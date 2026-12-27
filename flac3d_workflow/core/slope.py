@@ -21,6 +21,8 @@ class SlopeSpec:
     converge_ratio: float = 1e-5
     max_steps: int = 10000
     mesh_scale: int = 1
+    density_level: int = 1
+    top_inclusive: bool = False
     platforms: tuple[float, ...] = ()
 
     terrain: tuple[tuple[float, float], ...] = ()
@@ -36,6 +38,10 @@ class SlopeSpec:
 
     def __post_init__(self):
         p = asdict(self)
+        if type(p.pop("top_inclusive")) is not bool or (self.top_inclusive and not self.platforms):
+            raise ValueError("Expected a platform for a finite top")
+        if type(self.density_level) is not int or self.density_level not in (0, 1, 2):
+            raise ValueError("Invalid mesh density")
         terrain = p.pop("terrain")
         if not isinstance(terrain, (tuple, list)):
             raise ValueError("Expected surface coordinates")
@@ -95,7 +101,7 @@ class SlopeSpec:
 
     @property
     def bench(self) -> float:
-        return (self.width - self.run - sum(self.platforms)) / 2
+        return (self.width - self.run - sum(self.platforms)) / (1 if self.top_inclusive else 2)
 
     @property
     def profile(self) -> tuple[tuple[float, float], ...]:
@@ -113,4 +119,6 @@ class SlopeSpec:
             if width:
                 x += width
                 points.append((x, z))
+        if self.top_inclusive:
+            return tuple(points)
         return tuple(points + [(self.width, z)])

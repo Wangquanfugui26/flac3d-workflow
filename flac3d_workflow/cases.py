@@ -16,14 +16,15 @@ CASES = {
     "slope": [
         ("rise", "单级高度", "m", 10, 4, 20),
         ("angle", "单级坡角", "°", 45, 25, 65),
-        *[(f"w{i}", f"平台 {i} 宽度", "m", width, 3, 18) for i, width in enumerate((8, 6, 6, 6), 1)],
-        ("margin", "两侧各延伸", "m", 20, 12, 50),
+        *[(f"w{i}", f"平台 {i} 宽度", "m", width, 3, 18) for i, width in enumerate((8, 6, 6), 1)],
+        ("w4", "顶平台总长", "m", 60, 3, 120),
+        ("margin", "坡脚外延", "m", 20, 12, 100),
         ("factor", "回放折减系数", "", 3.2, 1, 10),
         *ROCK,
     ],
     "road": [
         ("width", "巷道净宽", "m", 6, 2, 14),
-        ("height", "巷道净高", "m", 4, 2, 12),
+        ("height", "巷道净高", "m", 4, 2, 14),
         ("pressure", "顶部压力", "MPa", 2, 0.1, 15),
         ("ratio", "侧压系数", "", 0.6, 0.2, 2),
         ("tension", "抗拉强度", "MPa", 0.5, 0, 10),
@@ -35,14 +36,43 @@ CASES = {
 }
 
 
-CASES["profile"] = [*CASES["slope"][6:]]
+CASES["profile"] = [("margin", "两侧各延伸", "m", 20, 12, 100), *CASES["slope"][7:]]
+for kind in CASES:
+    CASES[kind].append(("dilation", "剪胀角", "°", 0, 0, 60))
+    if kind != "road":
+        CASES[kind].append(("tension", "抗拉强度", "MPa", 0, 0, 10))
+OPTIONS = {
+    "density_level": ("粗", "标准", "细"),
+    "shape": ("矩形", "圆形"),
+    "law": ("Mohr-Coulomb", "弹性", "Drucker-Prager"),
+}
+
+
+def normalize(kind, raw):
+    values = dict(raw)
+    if kind == "slope" and "density_level" not in raw and "w4" in raw:
+        values["w4"] = float(raw["w4"]) + float(raw["margin"])
+    return {**defaults(kind), **values}
 
 
 def defaults(kind):
-    return {row[0]: row[3] for row in CASES[kind]}
+    p = {row[0]: row[3] for row in CASES[kind]}
+    p["density_level"] = "标准"
+    if kind == "road":
+        p.update(shape="矩形", law="Mohr-Coulomb")
+    return p
 
 
 def prepare(kind, raw):
+    raw = normalize(kind, raw)
+    level = OPTIONS["density_level"].index(raw["density_level"])
+    if kind == "road":
+        if raw["shape"] not in OPTIONS["shape"] or raw["law"] not in OPTIONS["law"]:
+            raise ValueError("无效断面或本构")
+        if raw["shape"] == "圆形":
+            raw["height"] = raw["width"]
+        if raw["law"] == "弹性":
+            raw.update(cohesion=1, friction=1, dilation=0, tension=0)
     p = {}
     for key, label, unit, _, lo, hi in CASES[kind]:
         try:
@@ -52,7 +82,12 @@ def prepare(kind, raw):
         if not lo <= value <= hi:
             raise ValueError(f"{label} 范围为 {lo} – {hi} {unit}")
         p[key] = value
+    if p["dilation"] > p["friction"]:
+        raise ValueError("剪胀角不能超过内摩擦角")
     material = dict(
+        density_level=level,
+        dilation=p["dilation"],
+        tensile=p["tension"] * 1e6,
         density=p["density"],
         young=p["young"] * 1e6,
         poisson=p["poisson"],
@@ -61,14 +96,15 @@ def prepare(kind, raw):
     )
     if kind == "road":
         if p["width"] % 2 or p["height"] % 2:
-            raise ValueError("1 m 网格下，巷道净宽与净高需为偶数米")
+            raise ValueError("巷道净宽、净高或直径需为偶数米")
         return dict(
             material,
             width=int(p["width"]),
             height=int(p["height"]),
             pressure=p["pressure"] * 1e6,
             ratio=p["ratio"],
-            tensile=p["tension"] * 1e6,
+            law=raw["law"],
+            shape=raw["shape"],
         )
     if kind == "profile":
         from .profiles import points
@@ -86,7 +122,14 @@ def prepare(kind, raw):
         )
     widths = tuple(p[f"w{i}"] for i in range(1, 5))
     h = 4 * p["rise"]
-    width = 2 * p["margin"] + sum(widths) + h / math.tan(math.radians(p["angle"]))
+    width = p["margin"] + sum(widths) + h / math.tan(math.radians(p["angle"]))
     return SlopeSpec(
-        **material, height=h, angle=p["angle"], width=width, depth=4, platforms=widths, max_steps=30000
+        **material,
+        height=h,
+        top_inclusive=True,
+        angle=p["angle"],
+        width=width,
+        depth=4,
+        platforms=widths,
+        max_steps=30000,
     )

@@ -1,4 +1,5 @@
 """Native jobs for the two desktop examples. Never execute user-supplied commands."""
+
 from dataclasses import asdict
 import json
 import math
@@ -8,35 +9,96 @@ import shutil
 
 import numpy as np
 
+from ...core.grid import roadway_grid
 from ...cases import prepare
-from ...fields import FACES
+from ...fields import FACES, surfaces
 from .fields import EXPORT, export_case, parse_records
 from .fos import run_fos
 from .runner import FLAC3DRunner, SolverConfig
 
 COUNT = 31
 INTERVAL = 40
-DUMP = EXPORT[EXPORT.index("fish define"):EXPORT.index("[export_fields]")]
+DUMP = EXPORT[EXPORT.index("fish define") : EXPORT.index("[export_fields]")]
 SAMPLE = """[io.out('FRAME,' + string(global.step))]
 [export_fields]
 """
 
 
+def opening(p):
+    nx, nz, ix, iz = roadway_grid(p)
+    w, h = p["width"] // 2, p["height"] // 2
+    if p["shape"] == "矩形" and p["density_level"] == 1:
+        return ""
+    # Map the perimeter of the inner square onto a circle. Blend back to
+    # the Cartesian mesh outside twice the opening radius.
+    circular = (
+        f"""
+        local rr = math.max(math.abs(xx),math.abs(zz))
+        if rr > 0.0
+            local gain = rr/math.sqrt(xx*xx+zz*zz)
+            local wt = math.min(1.0,math.max(0.0,2.0-rr/{w}.0))
+            xx = xx*(1.0+wt*(gain-1.0))
+            zz = zz*(1.0+wt*(gain-1.0))
+        endif"""
+        if p["shape"] == "圆形"
+        else ""
+    )
+    return f"""fish define map_opening
+    loop foreach local g gp.list
+        local xx = gp.pos.x(g)-{nx}.0
+        local zz = gp.pos.z(g)-{nz}.0
+        local ax = math.max(-{ix}.0,math.min({ix}.0,xx))
+        local az = math.max(-{iz}.0,math.min({iz}.0,zz))
+        xx = ax*{w / ix}+(xx-ax)*{(20 - w) / (nx - ix)}
+        zz = az*{h / iz}+(zz-az)*{(20 - h) / (nz - iz)}{circular}
+        gp.pos.x(g) = 20.0+xx
+        gp.pos.z(g) = 20.0+zz
+    endloop
+end
+[map_opening]
+"""
+
+
+def rock(p):
+    law = p["law"]
+    if law == "弹性":
+        return "elastic", ""
+    if law == "Drucker-Prager":
+        phi = math.radians(p["friction"])
+        psi = math.radians(p["dilation"])
+
+        def outer(a):
+            return 2 * math.sqrt(3) / (3 - math.sin(a))
+
+        k = outer(phi) * p["cohesion"] * math.cos(phi)
+        return (
+            "drucker-prager",
+            f" cohesion-drucker {k} friction-drucker {outer(phi) * math.sin(phi)} dilation-drucker {outer(psi) * math.sin(psi)} tension {p['tensile']}",
+        )
+    return (
+        "mohr-coulomb",
+        f" cohesion {p['cohesion']} friction {p['friction']} dilation {p['dilation']} tension {p['tensile']}",
+    )
+
+
 def initial(p):
+    nx, nz, ix, iz = roadway_grid(p)
+    model, props = rock(p)
     return f"""model new
 model large-strain off
-zone create brick size 40 2 40 point 1 (40,0,0) point 2 (0,2,0) point 3 (0,0,40)
-zone cmodel assign mohr-coulomb
-zone property young {p['young']} poisson {p['poisson']} cohesion {p['cohesion']} friction {p['friction']} dilation 0 tension {p['tensile']}
-zone initialize density {p['density']}
+zone create brick size {2 * nx} 2 {2 * nz} point 1 ({2 * nx},0,0) point 2 (0,2,0) point 3 (0,0,{2 * nz})
+zone group 'opening' range position-x {nx - ix} {nx + ix} position-z {nz - iz} {nz + iz}
+{opening(p)}zone cmodel assign {model}
+zone property young {p["young"]} poisson {p["poisson"]}{props}
+zone initialize density {p["density"]}
 zone gridpoint fix velocity-x range position-x 0
 zone gridpoint fix velocity-x range position-x 40
 zone gridpoint fix velocity-y range position-y 0
 zone gridpoint fix velocity-y range position-y 2
 zone gridpoint fix velocity-z range position-z 0
 model gravity 9.81
-zone face apply stress-normal {-p['pressure']} range position-z 40
-zone initialize-stresses ratio {p['ratio']} overburden {-p['pressure']}
+zone face apply stress-normal {-p["pressure"]} range position-z 40
+zone initialize-stresses ratio {p["ratio"]} overburden {-p["pressure"]}
 model solve ratio-average 1e-5 cycles 20000
 model save 'intact'
 program quit
@@ -57,10 +119,30 @@ def execute(runner, root, name, script, solve=False):
     return result
 
 
-def section(block, expected, mid):
+def section(block, expected, mid, volume=None):
     nodes, zones, _ = parse_records(block)
     if len(zones) != expected:
         raise ValueError("网格单元记录不完整")
+    if volume is not None:
+        if not volume:
+            outer, _ = surfaces(zones)
+            volume["faces"] = np.asarray([[nodes[j][:3] for j in quad] for _, quad in outer])
+            volume["ids"] = [i for i, _ in outer]
+            volume["quads"] = [q for _, q in outer]
+            volume["frames"] = []
+        records = []
+        for zid, quad in zip(volume["ids"], volume["quads"]):
+            strain, state, _ = zones[zid]
+            active = state & 3
+            records.append(
+                (
+                    250 * sum(math.hypot(*nodes[j][3:]) for j in quad),
+                    strain,
+                    active + 1 if active else int(bool(state & 12)),
+                    250 * sum(nodes[j][5] for j in quad),
+                )
+            )
+        volume["frames"].append(records)
     polys, values = [], []
     for idx in sorted(zones):
         strain, state, ids = zones[idx]
@@ -70,21 +152,22 @@ def section(block, expected, mid):
         polys.append([(pt[0], pt[2]) for pt in q])
         active = state & 3
         flag = active + 1 if active else int(bool(state & 12))
-        values.append((sum(math.hypot(*pt[3:]) for pt in q)*250,
-                       strain, flag, sum(pt[5] for pt in q)*250))
+        values.append(
+            (sum(math.hypot(*pt[3:]) for pt in q) * 250, strain, flag, sum(pt[5] for pt in q) * 250)
+        )
     if len(polys) * 2 != expected:
         raise ValueError("厚度中剖面不完整")
     return np.array(polys), np.array(values), nodes
 
 
-def frames(log, expected, mid, road):
+def frames(log, expected, mid, road, volume=None):
     chunks = re.split(r"^FRAME,(\d+)\s*$", log, flags=re.M)
     steps = np.array([int(i) for i in chunks[1::2]])
     if len(steps) != COUNT + int(road) or not np.all(np.diff(steps[:COUNT]) == INTERVAL):
         raise ValueError("回放计算步不连续")
     data = []
     for i, block in enumerate(chunks[2::2]):
-        polys, values, nodes = section(block, expected, mid)
+        polys, values, nodes = section(block, expected, mid, volume)
         if i == 0:
             xy = polys
         elif not np.array_equal(xy, polys):
@@ -97,8 +180,11 @@ def run(kind, raw, root, executable, progress):
     p = prepare(kind, raw)
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=False)
-    (root / "inputs.json").write_text(json.dumps(dict(kind=kind, params=raw), indent=2), encoding="utf8")
-    runner = FLAC3DRunner(SolverConfig(str(executable), timeout_seconds=600))
+    (root / "inputs.json").write_text(
+        json.dumps(dict(kind=kind, params=raw), indent=2), encoding="utf8"
+    )
+    runner = FLAC3DRunner(SolverConfig(str(executable), timeout_seconds=1200))
+    volume = {}
     road = kind == "road"
     sampling = DUMP + SAMPLE + (f"model cycle {INTERVAL}\n" + SAMPLE) * (COUNT - 1)
     if road:
@@ -106,30 +192,45 @@ def run(kind, raw, root, executable, progress):
         base = execute(runner, root, "initial", initial(p), True)
         if not (root / "intact.sav").is_file():
             raise RuntimeError("缺少开挖前存档")
-        w, h = p["width"] // 2, p["height"] // 2
-        expected = 3200 - 8*w*h
-        start = f"""model restore 'intact'
+        h = p["height"] // 2
+        nx, nz, ix, iz = roadway_grid(p)
+        expected = 8 * (nx * nz - ix * iz)
+        start = """model restore 'intact'
 zone gridpoint initialize displacement (0,0,0)
 zone gridpoint initialize velocity (0,0,0)
-zone delete range position-x {20-w} {20+w} position-z {20-h} {20+h}
+zone delete range group 'opening'
 """
         progress("贯通开挖 · 采集过程并求解至平衡")
-        result = execute(runner, root, "excavate", start + sampling +
-                         "model solve ratio-average 1e-5 cycles 20000\n" + SAMPLE +
-                         "model save 'excavated'\nprogram quit\n", True)
+        result = execute(
+            runner,
+            root,
+            "excavate",
+            start
+            + sampling
+            + "model solve ratio-average 1e-5 cycles 20000\n"
+            + SAMPLE
+            + "model save 'excavated'\nprogram quit\n",
+            True,
+        )
         if not (root / "excavated.sav").is_file():
             raise RuntimeError("缺少开挖后存档")
         progress("校核顶底板位移")
-        xy, values, steps, nodes = frames(result.log_content, expected, 1, True)
-        points = {pt[:3]: pt[5]*1000 for pt in nodes.values()}
-        roof, floor = -points[20, 1, 20+h], points[20, 1, 20-h]
-        stats = dict(roof=roof, floor=floor, closure=roof+floor, zones=expected,
-                     initial_ratio=base.ratio, final_ratio=result.ratio)
+        xy, values, steps, nodes = frames(result.log_content, expected, 1, True, volume)
+        points = {pt[:3]: pt[5] * 1000 for pt in nodes.values()}
+        roof, floor = -points[20, 1, 20 + h], points[20, 1, 20 - h]
+        stats = dict(
+            roof=roof,
+            floor=floor,
+            closure=roof + floor,
+            zones=expected,
+            initial_ratio=base.ratio,
+            final_ratio=result.ratio,
+        )
         final, values, steps = values[-1], values[:-1], steps[:-1]
     else:
         progress("重力平衡与安全系数搜索 · 通常需要数分钟")
         case = root / "case"
-        stats = run_fos(asdict(p), case, executable)
+        stats = run_fos(asdict(p), case, executable, timeout=1200)
         expected = stats["zones"]
         progress("提取失稳端三维云图")
         field = export_case(case, root / "fields", executable)
@@ -137,20 +238,28 @@ zone delete range position-x {20-w} {20+w} position-z {20-h} {20+h}
         progress("独立回放 · 固定折减强度并采样")
         factor = float(raw["factor"])
         stats["factor"] = factor
-        phi = math.degrees(math.atan(math.tan(math.radians(p.friction))/factor))
+        phi = math.degrees(math.atan(math.tan(math.radians(p.friction)) / factor))
         shutil.copyfile(case / "gravity/slope.sav", root / "base.sav")
         start = f"""model restore 'base'
 zone gridpoint initialize displacement (0,0,0)
-zone property cohesion {p.cohesion/factor} friction {phi}
+zone property cohesion {p.cohesion / factor} friction {phi} dilation {min(p.dilation, phi)}
 """
         result = execute(runner, root, "replay", start + sampling + "program quit\n")
-        xy, values, steps, _ = frames(result.log_content, expected, 2, False)
-        bound = execute(runner, root, "bound", "model restore 'case/sr-Unstable'\n" +
-                        DUMP + SAMPLE + "program quit\n")
-        mesh, final, _ = section(bound.log_content, expected, 2)
+        xy, values, steps, _ = frames(result.log_content, expected, 2, False, volume)
+        bound = execute(
+            runner,
+            root,
+            "bound",
+            "model restore 'case/sr-Unstable'\n" + DUMP + SAMPLE + "program quit\n",
+        )
+        mesh, final, _ = section(bound.log_content, expected, 2, volume)
         if not np.array_equal(mesh, xy):
             raise ValueError("失稳端与回放网格不匹配")
     progress("保存剖面和计算指标")
+    surface = np.asarray(volume["frames"], dtype=np.float32)
+    np.savez_compressed(
+        root / "surface.npz", faces=volume["faces"], values=surface[:-1], final=surface[-1]
+    )
     np.savez_compressed(root / "section.npz", xy=xy, values=values, steps=steps, final=final)
     (root / "summary.json").write_text(json.dumps(stats, indent=2, allow_nan=False), encoding="utf8")
     return stats

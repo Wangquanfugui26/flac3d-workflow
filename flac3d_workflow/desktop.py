@@ -15,7 +15,10 @@ from tkinter import filedialog, messagebox, ttk
 
 import numpy as np
 
-from .cases import CASES, defaults, prepare
+from .cases import CASES, OPTIONS, defaults, prepare, normalize
+from .core.grid import preview
+from .monitor import Monitor
+from .viewport import ViewTools, LAYERS, DASH, read_volume, rgb
 from .import_view import import_surface
 from .profiles import coordinates
 from .solvers import resolve
@@ -23,24 +26,6 @@ from .solvers import resolve
 NAVY, INK, MUTED = "#132c42", "#203953", "#516b82"
 BG, LINE, TEAL = "#edf2f6", "#dbe5ed", "#00796e"
 FONT = "Microsoft YaHei UI"
-LAYERS = ("总位移", "剪应变增量", "塑性状态", "竖向位移")
-FLAGS = ("#dce6ed", "#95a5b6", "#008d85", "#efa936", "#993a65")
-PALETTES = (
-    ("#e5f6f1", "#61c4bd", "#147592", "#1c3061"),
-    ("#fcf3dc", "#fbbe58", "#e8583e", "#741a4b"),
-    FLAGS,
-    ("#a32831", "#f2a67c", "#f7f7f5", "#8abed6", "#245782"),
-)
-
-
-def palette(colors):
-    rgb = np.array([list(bytes.fromhex(c[1:])) for c in colors])
-    v = np.linspace(0, len(rgb) - 1, 129)
-    table = np.stack([np.interp(v, np.arange(len(rgb)), channel) for channel in rgb.T], axis=1)
-    return ["#%02x%02x%02x" % tuple(row) for row in table.astype(int)]
-
-
-RAMPS = [palette(c) for c in PALETTES]
 
 
 def label(parent, text, size=14, color=INK, bold=False, **kw):
@@ -135,7 +120,7 @@ def tool_icon(icon, color):
     return ImageTk.PhotoImage(im.resize((20, 20), Image.Resampling.LANCZOS))
 
 
-class Workbench:
+class Workbench(ViewTools, Monitor):
     def __init__(self, win, base=None, executable=None):
         self.win = win
         win.title("岩土工作台   /   FLAC3D Workflow")
@@ -206,12 +191,13 @@ class Workbench:
         view = menu(
             "视图(V)",
             [
+                ("显示与色阶…", self.appearance, ""),
                 ("适合窗口", self.fit, "Home"),
                 ("放大", lambda: self.magnify(1.25), ""),
                 ("缩小", lambda: self.magnify(0.8), ""),
             ],
         )
-        for text, var in [("坐标网格", self.grid), ("结果单元边线", self.mesh)]:
+        for text, var in [("坐标网格", self.grid), ("显示单元边线", self.mesh)]:
             view.add_checkbutton(label=text, variable=var, command=self.draw)
         menu(
             "模型(M)",
@@ -237,6 +223,7 @@ class Workbench:
             [
                 ("四级台阶边坡", lambda: self.new("slope"), ""),
                 ("矩形巷道开挖", lambda: self.new("road"), ""),
+                ("圆形巷道开挖", self.circle, ""),
             ],
         )
         menu("帮助(H)", [("操作说明", self.help, "")])
@@ -266,7 +253,9 @@ class Workbench:
         divider()
         self.go = tool("计算 F5", self.start, "run", "#128150")
         tool("历史", self.open_case, "clock")
-        self.web = tool("三维", self.open_3d, "cube")
+        tool("三维", self.open_3d, "cube")
+        tool("显示", self.appearance, "grid", "#008379")
+        self.probe_btn = tool("测点", self.toggle_points, "clock", "#ac5507")
         self.open_btn = tool("目录", self.open_dir, "open", "#ae7112")
         self.console = label(top, "", 12, MUTED)
         self.console.pack(side="right", padx=12)
@@ -284,7 +273,7 @@ class Workbench:
         right = tk.PanedWindow(split, orient="vertical", bg="#aab2be", sashwidth=4, bd=0)
         split.add(right, minsize=660)
         objects = tk.Frame(left, bg="white")
-        left.add(objects, height=224, minsize=125, stretch="never")
+        left.add(objects, height=189, minsize=125, stretch="never")
         self.header(objects, "工程对象")
         ttk.Style(self.win).configure("Model.Treeview", rowheight=26, font=(FONT, -13))
         self.tree = ttk.Treeview(
@@ -315,17 +304,26 @@ class Workbench:
         props = tk.Frame(left, bg="white")
         left.add(props, minsize=240, stretch="always")
         self.property_title = self.header(props, "属性")
-        self.prop = tk.Frame(props, bg="white")
-        self.prop.pack(fill="both", expand=True)
+        pane = tk.Canvas(props, bg="white", highlightthickness=0)
+        scroll = ttk.Scrollbar(props, command=pane.yview)
+        scroll.pack(side="right", fill="y")
+        pane.configure(yscrollcommand=scroll.set)
+        pane.pack(fill="both", expand=True)
+        self.prop = tk.Frame(pane, bg="white")
+        ident = pane.create_window(0, 0, anchor="nw", window=self.prop)
+        pane.bind("<Configure>", lambda e: pane.itemconfigure(ident, width=e.width))
+        self.prop.bind("<Configure>", lambda e: pane.configure(scrollregion=pane.bbox("all")))
+        self.pane = pane
         viewport = tk.Frame(right, bg="#172331")
         right.add(viewport, minsize=315, stretch="always")
         strip = row(viewport, "#dfe4e9")
+        self.setup_view(strip)
         self.tabs = [
             button(strip, t, lambda j=i: self.show(j)) for i, t in enumerate(("几何", "云图", "回放"))
         ]
         self.layers = [button(strip, t, lambda j=i: self.set_layer(j)) for i, t in enumerate(LAYERS)]
         for i, b in enumerate(self.tabs + self.layers):
-            b.configure(font=(FONT, -13), padx=9, pady=4)
+            b.configure(font=(FONT, -13), padx=6, pady=4)
             b.pack(side="left", padx=(16 if i == 3 else 1, 0), pady=2)
         self.tools = tk.Frame(viewport, bg="#e1e6eb")
         self.play = button(self.tools, "▶ 播放", self.toggle)
@@ -351,9 +349,11 @@ class Workbench:
         for n in [1, 2]:
             c.bind(f"<ButtonPress-{n}>", lambda e: setattr(self, "drag", (e.x, e.y)))
             c.bind(f"<B{n}-Motion>", self.move)
+        c.bind("<ButtonPress-1>", self.press)
+        c.bind("<B1-Motion>", self.spin)
         bottom = tk.Frame(right, bg="white")
         right.add(bottom, height=117, minsize=72, stretch="never")
-        self.header(bottom, "输出")
+        self.header(bottom, "输出   /   测点曲线")
         self.alert = label(bottom, "", 12, "#994410", anchor="w")
         self.alert.pack(fill="x", padx=7)
         self.log = tk.Text(
@@ -367,6 +367,7 @@ class Workbench:
             state="disabled",
         )
         self.log.pack(fill="both", expand=True)
+        self.setup_plot(right, bottom)
         self.note("就绪    Ctrl+I 导入剖面    |    在工程树中选择对象编辑属性    |    F5 计算")
 
     def header(self, frame, title):
@@ -404,7 +405,7 @@ class Workbench:
     def help(self):
         messagebox.showinfo(
             "工作区操作",
-            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、材料或计算条件，修改左下方属性。\nF5 启动求解。结果菜单可打开以往记录。\n滚轮缩放，拖动平移，双击全图。坐标为模型局部坐标。",
+            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、材料或计算条件，修改左下方属性。\nF5 启动求解。结果菜单可打开以往记录。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。\n测点模式下单击中剖面查看回放曲线。坐标为模型局部坐标。",
         )
 
     def refresh_console(self):
@@ -415,6 +416,10 @@ class Workbench:
     def new(self, kind):
         if self.leave():
             self.form(kind)
+
+    def circle(self):
+        if self.leave():
+            self.form("road", raw=dict(defaults("road"), shape="圆形", name="圆形巷道"))
 
     def focus_node(self, key):
         self.tree.selection_set(key)
@@ -437,6 +442,7 @@ class Workbench:
 
     def editor(self, key):
         self.selected = key
+        self.pane.yview_moveto(0)
         for child in self.prop.winfo_children():
             child.destroy()
         self.property_title.configure(text="属性   /   " + self.tree.item(key, "text"))
@@ -492,14 +498,59 @@ class Workbench:
                     box.edit_modified(False)
 
             box.bind("<<Modified>>", edit)
+
+        def option(k, title):
+            line = row(self.prop, "#e3e7eb")
+            label(line, title, 13, anchor="w", width=11, padx=6).pack(side="left")
+            box = ttk.Combobox(
+                line,
+                textvariable=self.entries[k],
+                width=14,
+                state="readonly",
+                values=OPTIONS[k],
+                font=(FONT, -13),
+            )
+            box.pack(side="left", fill="x", expand=True, pady=2)
+            box.bind("<<ComboboxSelected>>", lambda _: self.editor(key))
+
+        road = self.kind == "road"
+        if key == "geometry":
+            if road:
+                option("shape", "巷道断面")
+            option("density_level", "自动划网")
+        if key == "rock" and road:
+            option("law", "本构模型")
         for k, name, unit, *_ in CASES[self.kind]:
+            if road:
+                if self.entries["shape"].get() == "圆形":
+                    if k == "height":
+                        continue
+                    if k == "width":
+                        name = "直径"
+                if self.entries["law"].get() == "弹性" and k in (
+                    "friction",
+                    "cohesion",
+                    "dilation",
+                    "tension",
+                ):
+                    continue
             if ("geometry", "rock", "solve")[self.field_stage(k)] == key:
                 field(name, self.entries[k], unit)
+        if key == "geometry":
+            tk.Checkbutton(
+                self.prop, text="预览单元边线", variable=self.mesh, command=self.draw, bg="white"
+            ).pack(anchor="w")
         if key == "geometry" and self.kind == "slope":
             button(self.prop, "转为自由折点", self.convert).pack(fill="x")
         hints = {
-            "geometry": "净宽和净高输入偶数米" if self.kind == "road" else "双击视图恢复全图",
-            "rock": "均质参数作用于整个计算域",
+            "geometry": "断面尺寸输入偶数米 · 厚度 2 m"
+            if self.kind == "road"
+            else "从坡脚向上编号，顶平台至右边界"
+            if self.kind == "slope"
+            else "双击视图恢复全图",
+            "rock": "按外接圆换算强度参数"
+            if road and self.entries["law"].get() == "Drucker-Prager"
+            else "均质参数作用于整个计算域",
             "solve": "开挖前先建立初始应力平衡"
             if self.kind == "road"
             else "回放系数不参与安全系数搜索",
@@ -587,6 +638,7 @@ class Workbench:
     def raw(self):
         return {
             **{k: v.get() for k, v in self.entries.items()},
+            "probes": self.probes,
             "name": self.name.get().strip() or NAMES[self.kind],
         }
 
@@ -597,8 +649,18 @@ class Workbench:
         self.data = self.folder = self.project = None
         self.mode = 0
         self.dirty = False
-        values = raw or defaults(kind)
-        self.name = tk.StringVar(value=values.get("name", NAMES[kind]))
+        values = normalize(kind, raw or defaults(kind))
+        self.volume = self.solid = self.angle = None
+        self.view.set("中剖面")
+        self.probes = [
+            [float(x), float(z)]
+            for x, z in values.get("probes", [])
+            if math.isfinite(float(x)) and math.isfinite(float(z))
+        ]
+        self.sync_points()
+        self.name = tk.StringVar(
+            value=values.get("name", values["shape"] + "巷道" if kind == "road" else NAMES[kind])
+        )
         self.entries = {k: tk.StringVar(value=values.get(k, v)) for k, v in defaults(kind).items()}
         if kind == "profile":
             self.entries["points"] = tk.StringVar(value=values.get("points", ""))
@@ -607,7 +669,7 @@ class Workbench:
         self.name.trace_add("write", self.rename)
         self.rename()
         self.dirty = False
-        self.tree.item("geometry", text=NAMES[kind] + "   /   几何")
+        self.node_names()
         self.focus_node("geometry")
         self.editor("geometry")
         self.show(0)
@@ -617,9 +679,20 @@ class Workbench:
     def rename(self, *_):
         self.dirty = True
         self.tree.item("root", text=self.name.get() or NAMES[self.kind])
-        self.win.title(f"{self.name.get()}    —    岩土工作台 0.6")
+        self.win.title(f"{self.name.get()}    —    岩土工作台 0.7")
+
+    def node_names(self):
+        road = self.kind == "road"
+        title = self.entries["shape"].get() + "巷道" if road else NAMES[self.kind]
+        law = self.entries["law"].get() if road else "Mohr-Coulomb"
+        self.tree.item("geometry", text=title + "   /   几何")
+        self.tree.item("rock", text="材料   ·   " + law)
 
     def changed(self, *_):
+        if self.kind == "road" and self.name.get() in ("矩形巷道", "圆形巷道"):
+            self.name.set(self.entries["shape"].get() + "巷道")
+        self.node_names()
+        self.solid = self.volume = None
         self.dirty = True
         self.data = self.folder = None
         self.show(0)
@@ -628,11 +701,14 @@ class Workbench:
     def convert(self):
         try:
             spec = prepare(self.kind, self.raw())
+            if spec.platforms[-1] < spec.bench - 1e-6:
+                raise ValueError("自由折点需对称外延，请先使顶平台长度不小于坡脚外延")
+            pts = list(spec.profile[1:-1])
+            if spec.platforms[-1] > spec.bench + 1e-6:
+                pts.append((spec.width - spec.bench, 1.5 * spec.height))
             raw = dict(
                 self.raw(),
-                points=coordinates(
-                    [(x - spec.bench, z - spec.height / 2) for x, z in spec.profile[1:-1]]
-                ),
+                points=coordinates([(x - spec.bench, z - spec.height / 2) for x, z in pts]),
             )
             self.form("profile", raw=raw)
             self.dirty = True
@@ -643,7 +719,7 @@ class Workbench:
     def field_stage(key):
         if key in ("factor", "pressure", "ratio"):
             return 2
-        if key in ("density", "friction", "cohesion", "young", "poisson", "tension"):
+        if key in ("density", "friction", "cohesion", "young", "poisson", "tension", "dilation"):
             return 1
         return 0
 
@@ -657,7 +733,9 @@ class Workbench:
 
         def lock(frame):
             for w in frame.winfo_children():
-                if isinstance(w, (tk.Text, tk.Entry, tk.Button)):
+                if isinstance(w, ttk.Combobox):
+                    w.configure(state="disabled" if running else "readonly")
+                elif isinstance(w, (tk.Text, tk.Entry, tk.Button)):
                     w.configure(state=state)
                 else:
                     lock(w)
@@ -692,12 +770,15 @@ class Workbench:
             self.mark(b, i == mode)
         for b in self.layers:
             b.configure(state="normal" if mode else "disabled")
-        self.web.configure(state="normal" if self.folder and self.kind != "road" else "disabled")
+        if mode and self.volume is None:
+            self.angle = None
+            self.view.set("中剖面")
         self.open_btn.configure(state="normal" if self.folder else "disabled")
         self.set_layer(self.layer)
 
     def editor_result(self):
         self.selected = "result"
+        self.pane.yview_moveto(0)
         for child in self.prop.winfo_children():
             child.destroy()
         self.property_title.configure(text="属性   /   计算结果")
@@ -805,7 +886,9 @@ class Workbench:
                     raise ValueError("Invalid field data")
             if np.any(data["xy"].max(axis=(0, 1)) <= 0):
                 raise ValueError("Invalid geometry")
+            vol = read_volume(path / "surface.npz")
             self.form(kind, raw=raw)
+            self.volume = vol
             self.data, self.folder, self.stats = data, path, stats
             self.layer = 3 if kind == "road" else 1
             self.slider.set(0)
@@ -822,10 +905,6 @@ class Workbench:
                 os.startfile(self.folder)
             else:
                 webbrowser.open(self.folder.as_uri())
-
-    def open_3d(self):
-        if self.folder:
-            webbrowser.open((self.folder / "fields/model.html").as_uri())
 
     def close(self):
         if self.busy:
@@ -889,7 +968,26 @@ class Workbench:
         self.drag = e.x, e.y
         self.draw()
 
+    def spin(self, e):
+        if self.angle is None:
+            if not self.picking:
+                self.move(e)
+            return
+        a, b = self.angle
+        self.angle = (
+            (a + (e.x - self.drag[0]) * 0.55) % 360,
+            max(-90, min(90, b + (e.y - self.drag[1]) * 0.55)),
+        )
+        self.view.set("自由旋转")
+        self.drag = e.x, e.y
+        self.draw()
+
     def inspect(self, e):
+        if self.angle is not None:
+            self.position.configure(text="左键旋转  ·  中键平移  ·  滚轮缩放")
+            return
+        if not hasattr(self, "ox"):
+            return
         x = (e.x - self.ox) / self.scale
         z = (self.oy - e.y) / self.scale
         self.position.configure(text=f"X {x:9.3f}   Z {z:9.3f}   m   |   {self.zoom:.2f}×")
@@ -900,6 +998,10 @@ class Workbench:
         if min(w, h) < 50:
             return
         c.delete("all")
+        self.graph()
+        bg, model, grid = self.colors
+        c.configure(bg=bg)
+        self.ink = ink = "#1b384a" if rgb(bg) @ [0.299, 0.587, 0.114] > 145 else "#deedf8"
         road = self.kind == "road"
         blank = self.kind == "profile" and not self.entries["points"].get().strip()
         error = None
@@ -908,10 +1010,12 @@ class Workbench:
         except ValueError as exc:
             error = str(exc)
             p = None
+        self.param = p
+        rw = w - 115 if self.mode else w
         xmax, zmax = (100, 60) if not p else (40, 40) if road else (p.width, p.height * 1.5)
-        s = self.scale = min((w - 128) / xmax, (h - 134) / zmax) * self.zoom
+        s = self.scale = min((rw - 128) / xmax, (h - 134) / zmax) * self.zoom
         s = self.scale = max(s, 0.01)
-        x = self.ox = (w - xmax * s) / 2 + self.pan[0]
+        x = self.ox = (rw - xmax * s) / 2 + self.pan[0]
         y = self.oy = (h + zmax * s) / 2 + self.pan[1]
 
         def pt(a, b):
@@ -919,7 +1023,7 @@ class Workbench:
 
         step = 10 ** math.floor(math.log10(100 / s))
         step *= next(v for v in (1, 2, 5, 10) if v * step * s >= 55)
-        if self.grid.get():
+        if self.grid.get() and self.angle is None:
             for axis, lim, origin in [(0, w, x), (1, h, y)]:
                 for i in range(
                     math.floor(-origin / (step * s)), math.ceil((lim - origin) / (step * s))
@@ -927,13 +1031,14 @@ class Workbench:
                     pos = origin + i * s * step
                     c.create_line(
                         *((pos, 0, pos, h) if not axis else (0, pos, w, pos)),
-                        fill="#30404f" if i else "#486277",
+                        fill=grid,
+                        dash=DASH[self.pattern],
                     )
                     if pos > 25 and pos < lim - 25:
                         c.create_text(
                             *((pos, h - 12) if not axis else (18, pos)),
                             text=f"{i * step * (1 - 2 * axis):g}",
-                            fill="#90a7bb",
+                            fill=ink,
                             font=("Consolas", -11),
                         )
         self.alert.configure(text="均质材料  |  小应变  |  默认参数仅供教学演示")
@@ -943,7 +1048,7 @@ class Workbench:
                 w / 2,
                 h / 2 - 14,
                 text="Ctrl+I    导入剖面" if blank else error,
-                fill="#c2d6e5" if blank else "#ffc682",
+                fill=ink,
                 font=(FONT, -17),
             )
             if blank:
@@ -951,42 +1056,48 @@ class Workbench:
                     w / 2,
                     h / 2 + 18,
                     text="DXF   /   CSV   /   PNG   /   JPG      或在左侧输入 X, Z 坐标",
-                    fill="#92adbf",
+                    fill=ink,
                     font=(FONT, -13),
                 )
         elif self.mode:
             title = self.draw_field(c, w, h, road)
-        elif road:
-            title = f"巷道开挖   |   {p['width']} × {p['height']} m    /    网格 1 m"
-            c.create_rectangle(*pt(0, 40), *pt(40, 0), fill="#38627a", outline="#a6dae9")
-            for i in range(1, 40):
-                c.create_line(*pt(i, 40), *pt(i, 0), fill="#274959")
-                c.create_line(*pt(0, i), *pt(40, i), fill="#274959")
-            a, b = p["width"] / 2, p["height"] / 2
-            c.create_rectangle(
-                *pt(20 - a, 20 + b), *pt(20 + a, 20 - b), fill=c["bg"], outline="#ffce79", width=2
-            )
         else:
-            title = (
-                f"地表剖面   |   高差 {p.height:g} m    /    模型宽 {p.width:.2f} m    /    厚度 4 m"
-            )
-            pts = [pt(*q) for q in p.profile]
-            c.create_polygon([pt(0, 0), *pts, pt(p.width, 0)], fill="#345970", outline="#78b6d0")
-            c.create_line(pts, width=2, fill="#7fe2ec")
-            for i, (a, b) in enumerate(pts[1:-1], 1):
-                c.create_oval(a - 3, b - 3, a + 3, b + 3, outline="#161f27", fill="#ffd682")
-                if len(pts) <= 15:
-                    c.create_text(a, b - 14, text=f"P{i}", fill="#ffe3a5", font=("Consolas", -12))
-            for a, b in [pts[1], pts[-2]]:
-                c.create_line(a, b, a, y, dash=(4, 4), fill="#80acbe")
+            polys = preview(p)
+            spacing = self.entries["density_level"].get()
+            if road:
+                shape = p["shape"]
+                dim = f"Ø {p['width']} m" if shape == "圆形" else f"{p['width']} × {p['height']} m"
+                title = f"{shape}巷道   /   {dim}   ·   厚 2 m"
+            else:
+                title = f"高差 {p.height:g} m   ·   宽 {p.width:.2f} m   ·   厚 {p.depth:g} m"
+            title += f"    |    {spacing}网格   {len(polys) * 2:,} 单元"
+            if self.angle is not None:
+                self.render_solid(p, w, h, None)
+            else:
+                self.paint(polys * [s, -s] + [x, y], [model] * len(polys))
+                if not road:
+                    pts = [pt(*q) for q in p.profile]
+                    c.create_line(pts, width=2, fill=ink)
+                    for i, (a, b) in enumerate(pts[1:-1], 1):
+                        c.create_oval(a - 3, b - 3, a + 3, b + 3, outline="#161f27", fill="#ffd682")
+                        if len(pts) <= 15:
+                            c.create_text(a, b - 14, text=f"P{i}", fill=ink, font=("Consolas", -12))
+        if self.angle is None:
+            self.markers()
+        else:
+            step = 10 ** math.floor(math.log10(90 / self.scale))
+            step *= next(v for v in (1, 2, 5, 10) if v * step * self.scale >= 45)
+            s = self.scale
         c.create_rectangle(0, 0, w, 27, fill="#202f40", outline="")
         c.create_text(12, 14, anchor="w", text=title, fill="#d9eaf6", font=(FONT, -13))
-        for dx, dy, k, col in [(34, 0, "X", "#ff7d69"), (0, -34, "Z", "#64b5ff")]:
+        for dx, dy, k, col in (
+            [] if self.angle is not None else [(34, 0, "X", "#ff7d69"), (0, -34, "Z", "#64b5ff")]
+        ):
             c.create_line(48, h - 46, 48 + dx, h - 46 + dy, width=2, arrow="last", fill=col)
             c.create_text(48 + dx * 1.3, h - 46 + dy * 1.3, text=k, fill=col)
         length = step * s
-        c.create_line(w - 25 - length, h - 43, w - 25, h - 43, fill="white", width=2)
-        c.create_text(w - 25 - length / 2, h - 56, text=f"{step:g} m", fill="white")
+        c.create_line(w - 25 - length, h - 43, w - 25, h - 43, fill=ink, width=2)
+        c.create_text(w - 25 - length / 2, h - 56, text=f"{step:g} m", fill=ink)
 
     def draw_field(self, c, w, h, road):
         data, stats = self.data, self.stats
@@ -998,49 +1109,29 @@ class Workbench:
             warning = f"最终  |  顶板下沉 {stats['roof']:.3f} mm    底板隆起 {stats['floor']:.3f} mm    移近 {stats['closure']:.3f} mm"
         else:
             title = f"独立回放  /  固定折减 {stats['factor']:g}" if replay else "强度折减  /  失稳端"
+            title += f"   |   Fs = {stats['factor_of_safety']:.5f}"
             warning = (
                 f"Fs {stats['factor_of_safety']:.5f}   [{stats['stable']:.5f}, {stats['unstable']:.5f}]"
             )
             if stats["contact"]:
                 sides = {"left": "左", "right": "右", "base": "底"}
                 warning += (
-                    "    候选带触及" + "、".join(sides[k] for k in stats["contact"]) + "边界，需复核"
+                    "    剪应变增量前 15% 中的剪切连通区接触"
+                    + "、".join(sides[k] for k in stats["contact"])
+                    + "边界，建议扩大计算域对比"
                 )
         self.alert.configure(text=warning + ("   |   计算步非物理时间" if replay else ""))
         if replay:
             self.step.configure(text=f"第 {data['steps'][idx]} 步")
-        series = (data["values"] if replay else data["final"][None])[:, :, layer]
-        values = series[idx if replay else 0]
-        limit = float(np.max(np.abs(series)))
-        pts = data["xy"] * [self.scale, -self.scale] + [self.ox, self.oy]
-        lo = -limit if layer == 3 else 0
-        if layer == 2:
-            colors = [FLAGS[int(v)] for v in values]
+        solid = self.angle is not None
+        colors, key = self.field_scale(self.volume if solid else data)
+        if solid:
+            self.render_solid(self.param, w, h, colors)
         else:
-            ramp = RAMPS[layer]
-            colors = [
-                ramp[i] for i in np.rint((values - lo) / max(limit - lo, 1e-24) * 128).astype(int)
-            ]
-        for poly, color in zip(pts, colors):
-            c.create_polygon(
-                poly.flatten().tolist(), fill=color, outline="#4e6171" if self.mesh.get() else color
-            )
-        c.create_rectangle(w / 2 - 235, h - 63, w / 2 + 235, h - 21, fill="#14212d", outline="#506174")
-        if layer == 2:
-            for i, name in enumerate(("弹性", "曾屈服", "剪切", "拉伸", "剪拉")):
-                a = w / 2 - 215 + i * 91
-                c.create_rectangle(a, h - 50, a + 16, h - 34, fill=FLAGS[i], outline="")
-                c.create_text(a + 23, h - 42, text=name, anchor="w", fill="white")
-        else:
-            for i, color in enumerate(ramp):
-                a = w / 2 - 129 + 2 * i
-                c.create_rectangle(a, h - 55, a + 2, h - 44, fill=color, outline="")
-            for a, v in [(w / 2 - 136, lo), (w / 2 + 136, limit)]:
-                c.create_text(
-                    a, h - 47, text=f"{v:.4g}", anchor="e" if a < w / 2 else "w", fill="white"
-                )
-            c.create_text(w / 2, h - 33, text="无量纲" if layer == 1 else "mm", fill="white")
-        return f"{title}    /    {LAYERS[layer]}    ·    中剖面    ·    {stats['zones']:,} 单元"
+            self.paint(data["xy"] * [self.scale, -self.scale] + [self.ox, self.oy], colors)
+        self.legend(w, h, key)
+        scene = "外表面" if solid else "中剖面"
+        return f"{title}    /    {LAYERS[layer]}    ·    {scene}    ·    {stats['zones']:,} 单元"
 
 
 def main():

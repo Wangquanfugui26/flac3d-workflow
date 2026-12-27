@@ -1,6 +1,6 @@
 # flac3d-workflow
 
-**[岩土工作台 0.6 使用指南](docs/desktop.md)** · 安装后运行 `flac3d-desktop`。支持 DXF、CSV 和图片标定描线，内置四级边坡、矩形巷道、参数编辑、云图和计算步回放。
+**[岩土工作台 0.7 使用指南](docs/desktop.md)** · 安装后运行 `flac3d-desktop`。支持 DXF、CSV 和图片标定描线，支持四级台阶边坡、矩形与圆形巷道、分级网格、原生三维视图、可调色阶、测点曲线和回放。
 
 [English guide](README.en.md) · [GitHub](https://github.com/Wangquanfugui26/flac3d-workflow)
 
@@ -118,7 +118,9 @@ summary.csv 的 input_ 列对应 YAML 输入，log 列相对于批次目录。st
 
 分类器针对本项目生成的 FLAC3D 7 英文控制台日志。自定义脚本需结合原始日志核对。[查看实测记录](docs/validation.md)。
 
-## 四级边坡与矩形巷道样板
+## 命令行对照样板（原四级边坡与矩形巷道）
+
+此处保留 106 m 宽的旧几何供复核。桌面工作台 0.7 默认使用 140 m 宽的模型，见[右边界对照结果](docs/desktop.md)。
 
 以下为自编教学算例。材料与边界仅作演示，未做网格及边界敏感性评估。使用新的运行目录，先设置 FLAC3D_CONSOLE 为本机授权控制台路径。
 
