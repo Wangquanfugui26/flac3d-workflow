@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 from ...core.slope import SlopeSpec
-from .model_generator import ModelGenerator
+from .model_generator import ModelGenerator, mesh_size
 from .runner import FLAC3DRunner, SolverConfig
 from .summary import read_metrics
 
@@ -65,7 +65,7 @@ def run_fos(params, output_dir, executable, resolution=0.01, timeout=600):
     if base.status != "converged" or not (gravity / "slope.sav").is_file():
         raise RuntimeError(f"Gravity stage: {base.status}. Reduction skipped. {base.error_message}")
     ratio = spec.converge_ratio
-    zones = 192 * spec.mesh_scale ** 3
+    zones = math.prod(mesh_size(spec))
     if read_metrics(base.log_content).get("zones") != zones or not 0 <= base.ratio <= ratio:
         raise ValueError("Unexpected gravity mesh or force ratio")
     script = root / "reduction.dat"

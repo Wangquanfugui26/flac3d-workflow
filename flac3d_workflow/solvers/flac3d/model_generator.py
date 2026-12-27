@@ -25,6 +25,39 @@ class ModelParams:
         return self
 
 
+def mesh_size(spec):
+    if spec.platforms:
+        # Ten columns per margin, five per incline and three per platform.
+        nx, nz = 20 + 8 * len(spec.platforms), 20
+    else:
+        nx, nz = 12, 8
+    return tuple(n * spec.mesh_scale for n in (nx, 2, nz))
+
+
+def stepped_mesh(spec):
+    """Map continuous brick columns to each segment with shared corner nodes."""
+    nx, ny, nz = mesh_size(spec)
+    lines = [
+        f"zone create brick size {nx} {ny} {nz} point 1 ({nx},0,0) point 2 (0,{spec.depth},0) point 3 (0,0,{nz})",
+        "fish define shape_mesh",
+        "    loop foreach local g gp.list",
+        "        local i = gp.pos.x(g)",
+        "        local xx = 0.0",
+        "        local top = 0.0",
+    ]
+    start = 0
+    points = spec.profile
+    for ((x, z), (u, v)), n in zip(zip(points, points[1:]), [10] + [5, 3] * len(spec.platforms) + [10]):
+        n *= spec.mesh_scale
+        t = f"math.max(0.0,math.min(1.0,(i-{start}.0)/{n}.0))"
+        lines.extend([f"        xx = xx + {u-x}*{t}", f"        top = top + {v-z}*{t}"])
+        start += n
+    lines.extend(["        gp.pos.x(g) = xx",
+                  f"        gp.pos.z(g) = gp.pos.z(g)/{nz}.0*({spec.height/2}+top)",
+                  "    endloop", "end", "[shape_mesh]"])
+    return "\n".join(lines) + "\n"
+
+
 class ModelGenerator:
     """Generate parametric FLAC3D models for common geotechnical scenarios."""
 
@@ -65,11 +98,11 @@ class ModelGenerator:
         scale = spec.mesh_scale
         h, w, d = spec.height, spec.width, spec.depth
         run, bench = spec.run, spec.bench
-        # Two cells per bench, eight across the incline. Keep a half-height base.
-        commands = f"""; Slope Stability Model - geometry and gravity loading only
-model new
-model large-strain off
-zone create brick size {12*scale} {2*scale} {8*scale} point 1 (12,0,0) point 2 (0,{d},0) point 3 (0,0,8)
+        crest = spec.profile[-3 if spec.platforms else -2][0]
+        if spec.platforms:
+            mesh = stepped_mesh(spec)
+        else:
+            mesh = f"""zone create brick size {12*scale} {2*scale} {8*scale} point 1 (12,0,0) point 2 (0,{d},0) point 3 (0,0,8)
 fish define shape_mesh
     loop foreach local g gp.list
         local i = gp.pos.x(g)
@@ -79,8 +112,12 @@ fish define shape_mesh
     endloop
 end
 [shape_mesh]
-[io.out('zones=' + string(zone.num))]
-[io.out('crest=' + string(gp.pos(gp.near(vector({bench+run},{d/2},{1.5*h})))))]
+"""
+        commands = f"""; Slope Stability Model - geometry and gravity loading only
+model new
+model large-strain off
+{mesh}[io.out('zones=' + string(zone.num))]
+[io.out('crest=' + string(gp.pos(gp.near(vector({crest},{d/2},{1.5*h})))))]
 zone cmodel assign mohr-coulomb
 zone property young {p['young']} poisson {p['poisson']} cohesion {p['cohesion']} friction {p['friction']} dilation {p['dilation']} tension {p['tensile']}
 zone initialize density {p['density']}
@@ -90,10 +127,10 @@ zone gridpoint fix velocity-y range position-y 0
 zone gridpoint fix velocity-y range position-y {d}
 zone gridpoint fix velocity range position-z 0
 model gravity 9.81
-zone history displacement-z position ({bench+run},{d/2},{1.5*h})
+zone history displacement-z position ({crest},{d/2},{1.5*h})
 model solve ratio-average {p['converge_ratio']} cycles {p['max_steps']}
 [io.out('stop_cycle=' + string(global.step))]
-[io.out('crest_z_m=' + string(gp.disp.z(gp.near(vector({bench+run},{d/2},{1.5*h})))))]
+[io.out('crest_z_m=' + string(gp.disp.z(gp.near(vector({crest},{d/2},{1.5*h})))))]
 history export 1 file 'crest.his' truncate
 model save 'slope'
 program quit"""

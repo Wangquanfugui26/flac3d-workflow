@@ -1,0 +1,20 @@
+model restore 'intact'
+zone gridpoint initialize displacement (0,0,0)
+zone gridpoint initialize velocity (0,0,0)
+zone delete range position-x 17 23 position-z 18 22
+[io.out('zones=' + string(zone.num))]
+model solve ratio-average 1e-5 cycles 20000
+[io.out('roof_z_m=' + string(gp.disp.z(gp.near(vector(20,1,22)))))]
+[io.out('floor_z_m=' + string(gp.disp.z(gp.near(vector(20,1,18)))))]
+fish define section_data
+    loop foreach local g gp.list
+        local p = gp.pos(g)
+        local u = gp.disp(g)
+        if math.abs(p->y - 1.0) < 0.001
+            io.out(string.build('NODE,%1,%2,%3,%4',p->x,p->z,u->x,u->z))
+        endif
+    endloop
+end
+[section_data]
+model save 'excavated'
+program quit

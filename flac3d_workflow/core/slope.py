@@ -20,6 +20,7 @@ class SlopeSpec:
     converge_ratio: float = 1e-5
     max_steps: int = 10000
     mesh_scale: int = 1
+    platforms: tuple[float, ...] = ()
 
     @classmethod
     def from_mapping(cls, params: Mapping) -> "SlopeSpec":
@@ -32,6 +33,11 @@ class SlopeSpec:
 
     def __post_init__(self):
         p = asdict(self)
+        widths = p.pop("platforms")
+        if (not isinstance(widths, (tuple, list)) or len(widths) > 32
+                or any(type(w) not in (int, float) or not math.isfinite(w) or w <= 0 for w in widths)):
+            raise ValueError("Use up to 32 positive platform widths from toe to crest")
+        object.__setattr__(self, "platforms", tuple(widths))
         for key, value in p.items():
             if type(value) not in (int, float) or not math.isfinite(value):
                 raise ValueError(f"{key} must be a finite number")
@@ -47,7 +53,7 @@ class SlopeSpec:
         scale = p["mesh_scale"]
         if type(scale) is not int or not 1 <= scale <= 3:
             raise ValueError("mesh_scale must be 1, 2 or 3")
-        if math.radians(self.angle) == 0 or self.run >= self.width:
+        if math.radians(self.angle) == 0 or self.run + sum(self.platforms) >= self.width:
             raise ValueError("Width must exceed horizontal slope run")
 
     @property
@@ -56,4 +62,20 @@ class SlopeSpec:
 
     @property
     def bench(self) -> float:
-        return (self.width - self.run) / 2
+        return (self.width - self.run - sum(self.platforms)) / 2
+
+
+    @property
+    def profile(self) -> tuple[tuple[float, float], ...]:
+        """Surface vertices in metres above the base, including both margins."""
+        x, z = self.bench, self.height / 2
+        points = [(0., z), (x, z)]
+        count = len(self.platforms) or 1
+        for width in self.platforms or (0.,):
+            x += self.run / count
+            z += self.height / count
+            points.append((x, z))
+            if width:
+                x += width
+                points.append((x, z))
+        return tuple(points + [(self.width, z)])

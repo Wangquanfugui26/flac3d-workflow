@@ -47,7 +47,7 @@ def main():
         subprocess.run([sys.executable, "-m", "pytest", "-q", "-rs",
                         f"--junitxml={report}"], check=True, cwd=ROOT)
         tree = ElementTree.parse(report)
-        required = {"test_backend_console", "test_refinement", "test_mixed_batch", "test_invalid_script",
+        required = {"test_four_benches", "test_roadway", "test_backend_console", "test_refinement", "test_mixed_batch", "test_invalid_script",
                     "test_fos_console", "test_no_reduction_after_cycle_limit"}
         names = {test.get("name") for test in tree.iter("testcase")}
         if tree.find(".//skipped") is not None or not required <= names:

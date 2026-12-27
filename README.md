@@ -115,3 +115,27 @@ summary.csv 的 input_ 列对应 YAML 输入，log 列相对于批次目录。st
 | completed | 通用脚本正常退出，未判定力比收敛 |
 
 分类器针对本项目生成的 FLAC3D 7 英文控制台日志。自定义脚本需结合原始日志核对。[查看实测记录](docs/validation.md)。
+
+## 四级边坡与矩形巷道样板
+
+以下为自编教学算例。材料与边界仅作演示，未做网格及边界敏感性评估。使用新的运行目录，先设置 FLAC3D_CONSOLE 为本机授权控制台路径。
+
+~~~powershell
+$exe = $env:FLAC3D_CONSOLE
+flac3d-workflow fos -c examples/four_benches.yaml --executable $exe --output-dir runs/bench --timeout 600
+if ($LASTEXITCODE -eq 0) {
+    flac3d-workflow fields runs/bench --state unstable --executable $exe --output-dir runs/upper
+}
+~~~
+
+platforms 按从坡脚到坡顶的顺序给出每个坡面之后的平台宽度，单位 m。总高按平台数量等分，角度指单个坡面。省略该项时保持原单坡面。样板四级各高 10 m，坡角 45°，平台宽 8、6、6、6 m，顶部最后 6 m 与后方延伸区同高。水平投影合计 66 m，两侧各留 20 m，基底厚 20 m，沿 Y 方向拉伸 4 m。材料采用均质 Mohr-Coulomb 模型。检查输出中的边界接触提示和网格质量。
+
+~~~powershell
+flac3d-workflow solve examples/roadway_initial.dat --executable $exe --output-dir runs/road
+if ($LASTEXITCODE -eq 0) {
+    Copy-Item runs/road/solver.log runs/road/initial.log
+    flac3d-workflow solve examples/roadway_excavate.dat --executable $exe --output-dir runs/road
+}
+~~~
+
+巷道是独立的两阶段 DAT 示例。先平衡 40 × 2 × 40 m 岩体，顶部压应力 2 MPa，初始侧压系数 0.6。再恢复 intact 存档，清零位移与速度，贯通开挖 6 × 4 m 无支护矩形断面。开挖日志中 roof_z_m 与 floor_z_m 为顶底中点竖向增量，向上为正。NODE 行依次为中剖面 X、Z、水平和竖向位移，单位 m。

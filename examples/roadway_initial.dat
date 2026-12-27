@@ -1,0 +1,17 @@
+model new
+model large-strain off
+zone create brick size 40 2 40 point 1 (40,0,0) point 2 (0,2,0) point 3 (0,0,40)
+zone cmodel assign mohr-coulomb
+zone property young 5e9 poisson 0.25 cohesion 2e6 friction 35 dilation 0 tension 0.5e6
+zone initialize density 2500
+zone gridpoint fix velocity-x range position-x 0
+zone gridpoint fix velocity-x range position-x 40
+zone gridpoint fix velocity-y range position-y 0
+zone gridpoint fix velocity-y range position-y 2
+zone gridpoint fix velocity-z range position-z 0
+model gravity 9.81
+zone face apply stress-normal -2e6 range position-z 40
+zone initialize-stresses ratio 0.6 overburden -2e6
+model solve ratio-average 1e-5 cycles 20000
+model save 'intact'
+program quit

@@ -1,0 +1,15 @@
+# Total rise, face angle, full domain width and extrusion in metres/degrees.
+height: 40
+angle: 45
+width: 106
+depth: 4
+platforms: [8, 6, 6, 6]  # after each rise, bottom to top
+density: 2500
+cohesion: 150000
+friction: 30
+young: 1.0e+8
+poisson: 0.25
+dilation: 0
+tensile: 0
+max_steps: 30000
+mesh_scale: 1
