@@ -58,13 +58,13 @@ class ModelGenerator:
         return self._script
 
     def _generate_slope(self) -> FishScript:
-        """Create a conforming 12 x 2 x 8 teaching mesh for FLAC3D 7."""
+        """Create a uniformly refinable teaching mesh for FLAC3D 7."""
         import math
 
         defaults = dict(height=30., angle=45., width=60., depth=20.,
                         cohesion=25000., friction=30., dilation=0., tensile=0.,
                         density=2500., young=1e7, poisson=.25,
-                        converge_ratio=1e-5, max_steps=10000)
+                        converge_ratio=1e-5, max_steps=10000, mesh_scale=1)
         unknown = self._params.params.keys() - defaults.keys()
         if unknown:
             raise ValueError(f"Unknown slope parameters: {sorted(unknown)}")
@@ -81,6 +81,9 @@ class ModelGenerator:
         if not (0 < p["converge_ratio"] < 1 and type(p["max_steps"]) is int
                 and p["max_steps"] > 0):
             raise ValueError("Invalid solve limits")
+        scale = p["mesh_scale"]
+        if type(scale) is not int or not 1 <= scale <= 3:
+            raise ValueError("mesh_scale must be 1, 2 or 3")
         h, w, d = p["height"], p["width"], p["depth"]
         run = h / math.tan(math.radians(p["angle"]))
         if run >= w:
@@ -90,7 +93,7 @@ class ModelGenerator:
         commands = f"""; Slope Stability Model - geometry and gravity loading only
 model new
 model large-strain off
-zone create brick size 12 2 8 point 1 (12,0,0) point 2 (0,{d},0) point 3 (0,0,8)
+zone create brick size {12*scale} {2*scale} {8*scale} point 1 (12,0,0) point 2 (0,{d},0) point 3 (0,0,8)
 fish define shape_mesh
     loop foreach local g gp.list
         local i = gp.pos.x(g)
@@ -100,6 +103,8 @@ fish define shape_mesh
     endloop
 end
 [shape_mesh]
+[io.out('zones=' + string(zone.num))]
+[io.out('crest=' + string(gp.pos(gp.near(vector({bench+run},{d/2},{1.5*h})))))]
 zone cmodel assign mohr-coulomb
 zone property young {p['young']} poisson {p['poisson']} cohesion {p['cohesion']} friction {p['friction']} dilation {p['dilation']} tension {p['tensile']}
 zone initialize density {p['density']}
@@ -111,6 +116,8 @@ zone gridpoint fix velocity range position-z 0
 model gravity 9.81
 zone history displacement-z position ({bench+run},{d/2},{1.5*h})
 model solve ratio-average {p['converge_ratio']} cycles {p['max_steps']}
+[io.out('stop_cycle=' + string(global.step))]
+[io.out('crest_z_m=' + string(gp.disp.z(gp.near(vector({bench+run},{d/2},{1.5*h})))))]
 history export 1 file 'crest.his' truncate
 model save 'slope'
 program quit"""

@@ -7,6 +7,9 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 from pathlib import Path
 
+from .status import classify_log
+from .summary import write_summary
+
 
 @dataclass
 class SolverConfig:
@@ -30,6 +33,8 @@ class SolverResult:
     duration_seconds: float = 0.0
     log_content: str = ""
     error_message: str = ""
+    status: str = "solver_error"
+    ratio: Optional[float] = None
 
 
 class FLAC3DRunner:
@@ -70,25 +75,31 @@ class FLAC3DRunner:
 
             log = result.stdout + result.stderr
             (output_dir / "solver.log").write_text(log, encoding="utf8")
-            ok = result.returncode == 0 and "***" not in log
-            if "model solve ratio-average" in log:
-                ok = ok and "--- Limit ratio-average" in log and "program quit" in log
+            status, ratio = classify_log(log, result.returncode)
+            ok = status in ("converged", "completed")
             return SolverResult(
                 script_path=str(script_path),
                 output_dir=str(output_dir),
                 success=ok,
                 exit_code=result.returncode,
                 duration_seconds=duration,
-                log_content=result.stdout,
-                error_message="" if ok else "Check solver.log: " + log[-500:],
+                log_content=log, status=status, ratio=ratio,
+                error_message="" if ok else f"{status} (see {output_dir / 'solver.log'})",
             )
 
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
+            log = "".join(
+                part.decode("utf8", errors="replace") if isinstance(part, bytes) else part
+                for part in (exc.stdout, exc.stderr) if part
+            )
+            (output_dir / "solver.log").write_text(log, encoding="utf8")
+            status = "solver_error" if classify_log(log, 0)[0] == "solver_error" else "timeout"
             return SolverResult(
                 script_path=str(script_path),
                 output_dir=str(output_dir),
                 success=False,
-                error_message=f"Timeout after {self.config.timeout_seconds}s",
+                exit_code=-1, log_content=log, status=status,
+                error_message=f"{status} after {self.config.timeout_seconds}s (see solver.log)",
                 duration_seconds=time.time() - start_time,
             )
         except FileNotFoundError:
@@ -130,7 +141,7 @@ class BatchSolver:
         return self
 
     def run(self, root="batch_results") -> list[SolverResult]:
-        """Execute all models in sequence (or parallel if max_workers > 1)."""
+        """Execute models sequentially and write a summary including failed cases."""
         self._results = []
 
         for idx, (script_path, params) in enumerate(self._models):
@@ -138,6 +149,7 @@ class BatchSolver:
             result = self.runner.run_script(script_path, output_dir)
             self._results.append(result)
 
+        write_summary(root, self._models, self._results)
         return self._results
 
     @property

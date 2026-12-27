@@ -50,7 +50,11 @@ def main() -> None:
     report_parser.add_argument("--format", type=str, default="html", choices=["html", "markdown"],
                           help="Report format")
 
+    for command in (solve_parser, batch_parser):
+        command.add_argument("--timeout", type=int, default=3600, help="Seconds per case")
     args = parser.parse_args()
+    if getattr(args, "timeout", 1) <= 0:
+        parser.error("--timeout must be positive")
 
     if not args.command:
         parser.print_help()
@@ -102,12 +106,12 @@ def _cmd_solve(args: argparse.Namespace) -> None:
     """Handle solve command."""
     from ..runner import FLAC3DRunner, SolverConfig
 
-    config = SolverConfig(flac3d_path=args.flac3d_path)
+    config = SolverConfig(flac3d_path=args.flac3d_path, timeout_seconds=args.timeout)
     runner = FLAC3DRunner(config)
     result = runner.run_script(args.script, args.output_dir)
 
     if result.success:
-        print(f"OK: Solve completed in {result.duration_seconds:.1f}s")
+        print(f"OK: {result.status} in {result.duration_seconds:.1f}s")
         print(f"  Output: {result.output_dir}")
     else:
         print(f"ERROR: Solve failed: {result.error_message}", file=sys.stderr)
@@ -126,11 +130,17 @@ def _cmd_batch(args: argparse.Namespace) -> None:
         sys.exit(1)
 
     pm = ParamManager.from_yaml(args.params)
+    if not len(pm):
+        sys.exit("Empty parameter grid")
+    root = Path(args.output_dir)
+    if root.exists() and (any(root.glob("model_*")) or (root / "summary.csv").exists()):
+        sys.exit("Existing batch files found. Choose a new --output-dir.")
     print(f"Loaded {pm.total_combinations} parameter combinations")
 
     # Generate models and add to batch
     solver = BatchSolver(flac3d_path=args.flac3d_path)
 
+    solver.config.timeout_seconds = args.timeout
     for idx, param_set in enumerate(pm):
         generator = ModelGenerator(template=args.template)
         generator.set_params(**param_set.params)
@@ -148,7 +158,7 @@ def _cmd_batch(args: argparse.Namespace) -> None:
     # Print summary
     summary = solver.summary()
     print(f"\n{'='*50}")
-    print(f"Batch Summary:")
+    print(f"Batch Summary: {root / 'summary.csv'}")
     print(f"  Total: {summary['total']}")
     print(f"  Success: {summary['success']}")
     print(f"  Failure: {summary['failure']}")

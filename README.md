@@ -59,3 +59,26 @@ model.generate().save("slope.dat")
 ## English quick start
 
 Run the first three commands above to recreate the crest displacement chart from a bundled FLAC3D 7 history. No solver is needed for reporting. A separately licensed console is required to run the models. The slope example demonstrates gravity loading on a coarse mesh. It does not estimate a safety factor. Other templates are experimental.
+## 网格加密与批量验收
+
+将下列命令放在仓库根目录的 PowerShell 中运行。先将 $solver 设为本机 FLAC3D 7.0 控制台程序的完整路径。命令使用工作区源码，安装依赖后即可运行。
+
+```powershell
+python -m flac3d_workflow.cli.main batch -t slope -p examples/refinement.yaml --flac3d-path $solver --output-dir runs/refinement --timeout 90
+Import-Csv runs/refinement/summary.csv | Format-Table case,status,zones,ratio_average,stop_cycle,crest_z_m
+```
+
+mesh_scale 可取整数 1、2、3。三个方向同时加密，单元数为 192 × mesh_scale³。基准几何和监测点保持不变。批量命令拒绝覆盖已有的 model_* 或 summary.csv，请为每次试验使用新目录。--timeout 按单个算例计秒，超时会终止该进程并保留已捕获的日志。
+
+summary.csv 的 input_ 列对应 YAML 输入，log 列相对于批次目录。stop_cycle 和 crest_z_m 来自求解停止时的 FISH 输出，历史曲线按间隔采样，两者可能不同。失败行的空值表示没有可报告的数据。只将 converged 行用于本示例的位移比较。
+
+| 状态 | 含义 |
+| --- | --- |
+| converged | 最后一次标准 ratio-average 求解达到目标，且控制台执行退出 |
+| cycle_limit | 达到迭代上限，虽可有位移记录，仍按失败处理 |
+| solver_error | 执行失败、控制台报错或找不到程序 |
+| timeout | 超时且未捕获明确的求解错误 |
+| incomplete | 已发现标准求解命令，缺少完整收敛或退出记录 |
+| completed | 通用脚本正常退出，未判定力比收敛 |
+
+分类器针对本项目生成的 FLAC3D 7 英文控制台日志。自定义脚本需结合原始日志核对。[查看实测记录](docs/validation.md)。
