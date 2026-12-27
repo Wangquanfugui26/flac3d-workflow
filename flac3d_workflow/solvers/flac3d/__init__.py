@@ -36,5 +36,10 @@ def export_fields(case, output, executable, state, percentile, timeout):
     return export_case(case, output, executable, state, percentile, timeout)
 
 
+def workstation(*args, **kwargs):
+    from .workstation import run
+    return run(*args, **kwargs)
+
+
 backend = Backend(tuple(ModelGenerator.SUPPORTED_TEMPLATES), "model.dat",
-                  generate, solve, batch, run_fos, export_fields)
+                  generate, solve, batch, run_fos, export_fields, workstation)

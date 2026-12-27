@@ -15,9 +15,10 @@ class Backend:
     batch: Optional[Callable[[str, Iterable[dict], Path, Optional[str], int], dict]] = None
     fos: Optional[Callable[[dict, Path, str, float, int], dict]] = None
     fields: Optional[Callable[[Path, Path, str, str, float, int], dict]] = None
+    workstation: Optional[Callable[[str, dict, Path, str, Callable[[str], None]], dict]] = None
 
     def require(self, command: str, template: Optional[str] = None) -> None:
-        if command not in ("generate", "solve", "batch", "fos", "fields") or not callable(getattr(self, command)):
+        if command not in ("generate", "solve", "batch", "fos", "fields", "workstation") or not callable(getattr(self, command)):
             raise ValueError(f"Unsupported solver operation: {command}")
         if template is not None and template not in self.templates:
             raise ValueError(f"Unsupported template: {template}")

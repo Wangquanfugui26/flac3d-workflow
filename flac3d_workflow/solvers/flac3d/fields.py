@@ -34,6 +34,16 @@ program quit
 
 def parse_fields(log, expected, factor):
     """Reject incomplete or mismatched saves before drawing any results."""
+    nodes, zones, meta = parse_records(log)
+    if (not log.rstrip().endswith("flac3d>program quit")
+            or meta.get("nodes") != len(nodes) or meta.get("zones") != len(zones)
+            or len(zones) != expected or meta.get("factor") != factor
+            or not math.isfinite(factor) or factor <= 0):
+        raise ValueError("Incomplete export or save does not match fos.json")
+    return nodes, zones
+
+
+def parse_records(log):
     nodes, zones, meta = {}, {}, {}
     for line in log.splitlines():
         if line.startswith(("nodes=", "zones=", "factor=")):
@@ -52,10 +62,7 @@ def parse_fields(log, expected, factor):
             if int(idx) in zones or len(cell) != 8 or len(set(cell)) != 8:
                 raise ValueError("Invalid brick record")
             zones[int(idx)] = (float(strain), int(state), cell)
-    if (not log.rstrip().endswith("flac3d>program quit") or not nodes or not zones
-            or meta.get("nodes") != len(nodes) or meta.get("zones") != len(zones)
-            or len(zones) != expected or meta.get("factor") != factor
-            or not math.isfinite(factor) or factor <= 0):
+    if not nodes or not zones:
         raise ValueError("Incomplete export or save does not match fos.json")
     if not np.isfinite(list(nodes.values())).all():
         raise ValueError("Nonfinite gridpoint value")
@@ -63,7 +70,7 @@ def parse_fields(log, expected, factor):
         if (not math.isfinite(strain) or strain < 0 or state < 0
                 or not all(idx in nodes for idx in cell)):
             raise ValueError("Invalid zone data")
-    return nodes, zones
+    return nodes, zones, meta
 
 
 def export_case(case, output, executable, state="unstable", percentile=85, timeout=120):

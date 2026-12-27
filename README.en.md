@@ -1,5 +1,7 @@
 # flac3d-workflow
 
+**[Desktop workbench 0.4](docs/desktop.md)** · Run `flac3d-desktop` after installation. Includes editable slope and roadway examples, section plots and cycle-based replay. The UI is in Chinese.
+
 [Solver interface](docs/architecture.md) · Only FLAC3D is connected. Use `--solver flac3d` and `--executable` or keep your existing commands.
 
 [中文](README.md) · [AtomGit](https://atomgit.com/wangfugui26/flac3d-workflow) · [Apache 2.0](LICENSE)

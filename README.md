@@ -1,5 +1,7 @@
 # flac3d-workflow
 
+**[岩土工作台 0.4 使用指南](docs/desktop.md)** · 安装后运行 `flac3d-desktop`。内置四级边坡、矩形巷道、参数编辑、云图和计算步回放。
+
 [English guide](README.en.md) · [GitHub](https://github.com/Wangquanfugui26/flac3d-workflow)
 
 用 YAML 定义边坡几何和材料参数，批量运行 FLAC3D 7.0，并从坡顶竖向位移记录生成可离线查看的报告。
