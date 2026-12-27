@@ -12,7 +12,7 @@ def main() -> None:
         description="FLAC3D automated workflow framework — parametric modeling, batch solving, "
                     "result extraction, and reporting for geotechnical engineering",
     )
-    parser.add_argument("--version", action="version", version="%(prog)s 0.2.0")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.3.0")
 
     subparsers = parser.add_subparsers(dest="command", help="Available commands")
 
@@ -49,6 +49,14 @@ def main() -> None:
     fos.add_argument("--resolution", type=float, default=0.01)
     fos.add_argument("--timeout", type=int, default=600, help="Seconds per stage")
 
+    fields = subparsers.add_parser("fields", help="Visualize a native slope FoS save")
+    fields.add_argument("case", help="Directory produced by fos")
+    fields.add_argument("--flac3d-path", required=True)
+    fields.add_argument("--output-dir", required=True)
+    fields.add_argument("--state", choices=["stable", "unstable"], default="unstable")
+    fields.add_argument("--percentile", type=float, default=85)
+    fields.add_argument("--timeout", type=int, default=120)
+
     # report command
     report_parser = subparsers.add_parser("report", help="Generate analysis report from results")
     report_parser.add_argument("results", type=str, help="Crest .his or CSV file")
@@ -67,7 +75,18 @@ def main() -> None:
         parser.print_help()
         sys.exit(1)
 
-    if args.command == "fos":
+    if args.command == "fields":
+        from ..fields import export_case
+        try:
+            result = export_case(args.case, args.output_dir, args.flac3d_path, args.state,
+                                 args.percentile, args.timeout)
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
+            sys.exit(f"Field export failed: {exc}")
+        print(f"{args.state}: {result['zones']} zones, {result['candidate_zones']} candidates")
+        if result["boundary_contact"]:
+            print("Check boundary contact: " + ", ".join(result["boundary_contact"]))
+        print(Path(args.output_dir) / "model.html")
+    elif args.command == "fos":
         import yaml
         from ..fos import run_fos
         try:

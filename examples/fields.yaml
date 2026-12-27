@@ -1,0 +1,22 @@
+# Slope Stability Model Configuration
+# Example: Parametric slope analysis
+
+# Geometry
+height: 30.0          # Slope height (m)
+angle: 45.0            # Slope angle (degrees)
+width: 60.0            # Model width (m)
+depth: 20.0            # Model depth (m)
+
+# Material properties
+cohesion: 150000.0     # Cohesion (Pa)
+friction: 30.0        # Friction angle (degrees)
+dilation: 0.0         # Dilation angle (degrees)
+tensile: 0.0          # Tensile strength (Pa)
+density: 2500.0       # Density (kg/m³)
+young: 1.0e+8          # Young's modulus (Pa)
+poisson: 0.25        # Poisson's ratio
+
+# Solving
+converge_ratio: 1.0e-5  # Convergence criterion
+max_steps: 10000       # Maximum solve steps
+mesh_scale: 2

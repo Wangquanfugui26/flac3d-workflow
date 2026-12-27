@@ -1,4 +1,5 @@
 """Native strength reduction acceptance criteria, including failed gravity."""
+import csv
 import json
 import math
 import re
@@ -95,6 +96,27 @@ def test_fos_console(tmp_path):
         assert cohesion * factor == pytest.approx(values[1], rel=2e-5)
         assert math.tan(math.radians(phi)) * factor == pytest.approx(
             math.tan(math.radians(values[2])), rel=2e-5)
+
+    # Exercise both exported states against fresh native saves.
+    for state in ("stable", "unstable"):
+        out = tmp_path / state
+        run = subprocess.run(
+            [sys.executable, "-m", "flac3d_workflow.cli.main", "fields", str(case),
+             "--state", state, "--flac3d-path", SOLVER, "--output-dir", str(out)],
+            capture_output=True, text=True, cwd=ROOT, timeout=90)
+        assert run.returncode == 0, run.stderr
+        stats = json.loads((out / "summary.json").read_text("utf8"))
+        assert stats["trial_factor"] == report[state]
+        assert stats["zones"] == 192 and stats["nodes"] == 351
+        with (out / "zones.csv").open(encoding="utf8") as stream:
+            rows = list(csv.DictReader(stream))
+        assert len(rows) == 192
+        assert sum(int(r["candidate"]) for r in rows) == stats["candidate_zones"]
+        assert max(float(r["shear_increment"]) for r in rows) == stats["peak_shear_increment"] > 0
+        assert (out / "section.png").read_bytes().startswith(b"\x89PNG")
+        html = (out / "model.html").read_text("utf8")
+        assert "Plotly.newPlot" in html and "Plastic state" in html
+        assert '<script src=' not in html
 
 
 @live

@@ -64,6 +64,12 @@ Get-Content runs/fos45/fos.json
 - `--resolution` 支持 0.001 至 0.05，默认 0.01。自重阶段达到步数上限、文件缺失或区间校验失败时，程序返回非零退出码，不生成本次结果。
 - 仅支持单组均质边坡参数。详见[实测数据和适用范围](docs/fos.md)。
 
+## 三维场与候选剪切带
+
+运行 `flac3d-workflow fields runs/fos45 --flac3d-path $solver --output-dir runs/upper`，打开输出目录中的 model.html 旋转查看三维模型。也可以直接使用剖面图、节点和单元 CSV。下图为单独加密至 1,536 单元的示例，[查看复现命令和边界敏感性分析](docs/fields.md)。
+
+![失稳端中剖面](docs/slope-fields.png)
+
 ## Python API
 
 ```python

@@ -53,6 +53,18 @@ The command checks gravity equilibrium before invoking FLAC3D strength reduction
 
 **Scope** — This homogeneous teaching model has no field calibration or verified mesh independence. Do not use the example to establish site safety. Tunnel, excavation and triaxial templates remain experimental. Run trusted scripts only, in a dedicated console process.
 
+## Inspect the 3D fields
+
+```powershell
+flac3d-workflow fields runs/fos45 --flac3d-path $solver --state unstable --output-dir runs/upper
+```
+
+Open model.html in a WebGL browser to rotate the surface, switch fields or isolate the candidate band. The export includes a central section, node and zone CSV files and a JSON summary. To reproduce the 1,536-zone figure below, run `fos` with [fields.yaml](examples/fields.yaml) first. Use fresh directories for each run.
+
+![Midplane at the unstable bound](docs/slope-fields.png)
+
+The screening algorithm selects the largest face-connected group of shear-yielding zones (current or past) with positive shear strain increment at or above the 85th percentile. Adjust `--percentile` to test sensitivity. This example touches the right boundary at P85 but not at P90. A candidate group does not establish a failure surface.
+
 ## Test the workflow
 
 ```powershell
