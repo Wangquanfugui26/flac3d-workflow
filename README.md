@@ -8,6 +8,15 @@
 
 ![45 度教学算例的坡顶竖向位移随计算步变化](docs/crest.png)
 
+## 求解器接口
+
+当前仅接入 FLAC3D。边坡参数校验、几何计算和已有历史数据报告可独立运行。求解与读取原生存档需要本机授权的 FLAC3D。旧命令仍可用，也可显式指定求解器。详见[架构与扩展接口](docs/architecture.md)。
+
+~~~powershell
+flac3d-workflow generate slope --solver flac3d -c examples/slope_config.yaml -o slope.dat
+flac3d-workflow solve slope.dat --solver flac3d --executable "$env:FLAC3D_CONSOLE" --output-dir run01
+~~~
+
 ## 两分钟复现图表
 
 只需要 Python 3.9+。在仓库根目录执行以下命令，打开 report.html。原始记录来自下方 45° 示例，报告内嵌图片，无需联网。

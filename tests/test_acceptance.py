@@ -95,3 +95,24 @@ def test_invalid_script(tmp_path):
     result = FLAC3DRunner(SolverConfig(SOLVER, timeout_seconds=5)).run_script(str(path))
     assert not result.success and result.status == "solver_error"
     assert "***" in (tmp_path / "solver.log").read_text("utf8")
+
+
+@live
+def test_backend_console(tmp_path):
+    """Exercise explicit dispatch and the portable executable option end to end."""
+    cmd = [sys.executable, "-m", "flac3d_workflow.cli.main"]
+    script = tmp_path / "input.dat"
+    output = tmp_path / "output"
+    subprocess.run(cmd + ["generate", "slope", "--solver", "flac3d", "-c",
+                          "examples/slope_config.yaml", "-o", str(script)], cwd=ROOT, check=True)
+    proc = subprocess.run(cmd + ["solve", str(script), "--solver", "flac3d",
+                                 "--executable", SOLVER, "--output-dir", str(output),
+                                 "--timeout", "90"], cwd=ROOT, capture_output=True,
+                          text=True, timeout=120)
+    assert proc.returncode == 0 and "converged" in proc.stdout, proc.stderr
+    log = (output / "solver.log").read_text(encoding="utf8")
+    status, ratio = classify_log(log, 0)
+    assert status == "converged" and 0 <= ratio <= 1e-5
+    assert read_metrics(log)["zones"] == 192
+    assert (output / "slope.sav").stat().st_size > 0
+    assert (output / "crest.his").stat().st_size > 0

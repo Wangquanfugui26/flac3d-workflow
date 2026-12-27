@@ -21,6 +21,10 @@ def git(*args):
 def preflight(commit):
     if git("status", "--porcelain") or git("rev-parse", "HEAD") != commit:
         raise SystemExit("Commit reviewed changes first. HEAD and the working tree must stay unchanged.")
+    restricted = {".sav", ".exe", ".dll", ".lic", ".key", ".pem", ".pfx"}
+    for path in git("ls-files", "-z").split("\0"):
+        if Path(path).suffix.lower() in restricted:
+            raise SystemExit(f"Review restricted release file: {path}")
     for remote, branch, url in TARGETS:
         if git("remote", "get-url", "--push", "--all", remote) != url:
             raise SystemExit(f"Unexpected push destination for {remote}")
@@ -43,7 +47,7 @@ def main():
         subprocess.run([sys.executable, "-m", "pytest", "-q", "-rs",
                         f"--junitxml={report}"], check=True, cwd=ROOT)
         tree = ElementTree.parse(report)
-        required = {"test_refinement", "test_mixed_batch", "test_invalid_script",
+        required = {"test_backend_console", "test_refinement", "test_mixed_batch", "test_invalid_script",
                     "test_fos_console", "test_no_reduction_after_cycle_limit"}
         names = {test.get("name") for test in tree.iter("testcase")}
         if tree.find(".//skipped") is not None or not required <= names:

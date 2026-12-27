@@ -1,5 +1,7 @@
 # flac3d-workflow
 
+[Solver interface](docs/architecture.md) · Only FLAC3D is connected. Use `--solver flac3d` and `--executable` or keep your existing commands.
+
 [中文](README.md) · [AtomGit](https://atomgit.com/wangfugui26/flac3d-workflow) · [Apache 2.0](LICENSE)
 
 Define slope geometry and material properties in YAML, run FLAC3D 7 cases in separate folders, and compare the vertical displacement at the crest. You can reproduce the chart below with Python alone.
