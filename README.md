@@ -1,5 +1,7 @@
 # flac3d-workflow
 
+[English guide](README.en.md) · [GitHub](https://github.com/Wangquanfugui26/flac3d-workflow)
+
 用 YAML 定义边坡几何和材料参数，批量运行 FLAC3D 7.0，并从坡顶竖向位移记录生成可离线查看的报告。
 
 [AtomGit 主仓库](https://atomgit.com/wangfugui26/flac3d-workflow) · [示例报告](docs/crest.md) · [参与开发](CONTRIBUTING.md) · [Apache-2.0](LICENSE)

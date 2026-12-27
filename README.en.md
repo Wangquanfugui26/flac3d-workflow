@@ -1,0 +1,53 @@
+# flac3d-workflow
+
+[中文](README.md) · [AtomGit](https://atomgit.com/wangfugui26/flac3d-workflow) · [Apache 2.0](LICENSE)
+
+Define slope geometry and material properties in YAML, run FLAC3D 7 cases in separate folders, and compare the vertical displacement at the crest. You can reproduce the chart below with Python alone.
+
+![Crest vertical displacement against solver cycle for a 45-degree slope](docs/crest.png)
+
+## Reproduce the report
+
+Use Python 3.9 or later in a virtual environment.
+
+```sh
+git clone https://github.com/Wangquanfugui26/flac3d-workflow.git
+cd flac3d-workflow
+python -m pip install .
+flac3d-workflow report examples/crest.his -o report.html
+```
+
+Open `report.html` offline. The [bundled history](examples/crest.his) contains 68 samples. The last sample is at cycle 680, four cycles before the solver stopped. Negative displacement indicates downward motion. Cycles measure numerical iteration, not elapsed physical time.
+
+## Run a mesh sensitivity study
+
+You need a separately licensed FLAC3D 7 console for this step. In PowerShell, replace the path with your executable location and use a new output directory for each batch.
+
+```powershell
+$solver = "C:\Itasca\FLAC3D700\exe64\flac3d700_console.exe"
+flac3d-workflow batch -t slope -p examples/refinement.yaml --flac3d-path $solver --output-dir runs/refinement --timeout 90
+Import-Csv runs/refinement/summary.csv | Format-Table case,status,zones,stop_cycle,crest_z_m
+```
+
+The [configuration](examples/refinement.yaml) scales each mesh dimension while keeping the 30 m slope height, 45° angle and crest monitoring point fixed. The model uses gravity loading, a Mohr–Coulomb material, a fixed base and normal restraints on the side faces.
+
+| Mesh scale | Zones | Stop cycle | Vertical displacement at stop (mm) |
+| ---: | ---: | ---: | ---: |
+| 1 | 192 | 684 | −157.805 |
+| 2 | 1,536 | 1,798 | −147.285 |
+| 3 | 5,184 | 3,165 | −142.369 |
+
+These reference runs used FLAC3D 7.0 on Windows. All reached the target average force ratio of 1e-5. Displacement magnitude still changed by 3.34% between the two finest meshes, so mesh independence remains unverified.
+
+Inspect each case's `solver.log` before interpreting results. A `cycle_limit` row means the iteration budget ran out. The batch retains such rows and returns a nonzero exit code. The parser expects English console output from the generated slope scripts.
+
+**Scope** — This teaching example does not calculate a factor of safety or establish field performance. Tunnel, excavation and triaxial templates remain experimental. Run trusted scripts only, in a dedicated console process.
+
+## Test the workflow
+
+```powershell
+python -m pip install -e ".[dev]"
+python -m pytest -q -rs
+```
+
+To include the three live console tests, set `$env:FLAC3D_CONSOLE = $solver` before running pytest. For bug reports, include the software versions, a minimal anonymized YAML file and the relevant log excerpt.
