@@ -22,7 +22,7 @@
 
 ## 复验
 
-在仓库根目录安装开发依赖后执行以下 PowerShell 命令。FLAC3D_CONSOLE 未设置时，三个实机测试会跳过。测试会启动多个独立进程并写入临时目录。
+在仓库根目录安装开发依赖后执行以下 PowerShell 命令。FLAC3D_CONSOLE 未设置时，五个实机测试会跳过。测试会启动多个独立进程并写入临时目录。
 
 ```powershell
 $env:FLAC3D_CONSOLE = "C:\Itasca\FLAC3D700\exe64\flac3d700_console.exe"

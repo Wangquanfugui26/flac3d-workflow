@@ -3,7 +3,7 @@ import re
 from typing import Optional
 
 _SOLVE = re.compile(r"^(?:flac3d>\s*)?model\s+solve\b", re.I | re.M)
-_ERROR = re.compile(r"^\s*\*{3}", re.M)
+_ERROR = re.compile(r"^[ \t]*\*{3}(?!\*)", re.M)
 _CYCLE = re.compile(r"^--- (?:Global cycle limit|Limit cycles)\b", re.I | re.M)
 _QUIT = re.compile(r"^flac3d>\s*program\s+quit\b", re.I | re.M)
 _RATIO = re.compile(

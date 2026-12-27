@@ -12,7 +12,7 @@ def main() -> None:
         description="FLAC3D automated workflow framework — parametric modeling, batch solving, "
                     "result extraction, and reporting for geotechnical engineering",
     )
-    parser.add_argument("--version", action="version", version="%(prog)s 0.1.0")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.2.0")
 
     subparsers = parser.add_subparsers(dest="command", help="Available commands")
 
@@ -42,6 +42,13 @@ def main() -> None:
     batch_parser.add_argument("--flac3d-path", type=str, default="flac3d.exe",
                           help="Path to FLAC3D executable")
 
+    fos = subparsers.add_parser("fos", help="Native FLAC3D 7 slope strength reduction")
+    fos.add_argument("-c", "--config", required=True)
+    fos.add_argument("--output-dir", required=True, help="New directory for this case")
+    fos.add_argument("--flac3d-path", required=True, help="FLAC3D 7 console executable")
+    fos.add_argument("--resolution", type=float, default=0.01)
+    fos.add_argument("--timeout", type=int, default=600, help="Seconds per stage")
+
     # report command
     report_parser = subparsers.add_parser("report", help="Generate analysis report from results")
     report_parser.add_argument("results", type=str, help="Crest .his or CSV file")
@@ -60,7 +67,18 @@ def main() -> None:
         parser.print_help()
         sys.exit(1)
 
-    if args.command == "generate":
+    if args.command == "fos":
+        import yaml
+        from ..fos import run_fos
+        try:
+            params = yaml.safe_load(Path(args.config).read_bytes())
+            result = run_fos(params, args.output_dir, args.flac3d_path,
+                             args.resolution, args.timeout)
+        except (ValueError, RuntimeError, OSError, yaml.YAMLError) as exc:
+            sys.exit(f"FOS failed: {exc}")
+        print(f"FoS {result['factor_of_safety']:.6g} | stable {result['stable']:.6g}"
+              f" | unstable {result['unstable']:.6g} | {args.output_dir}/fos.json")
+    elif args.command == "generate":
         _cmd_generate(args)
     elif args.command == "solve":
         _cmd_solve(args)

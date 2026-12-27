@@ -41,7 +41,17 @@ These reference runs used FLAC3D 7.0 on Windows. All reached the target average 
 
 Inspect each case's `solver.log` before interpreting results. A `cycle_limit` row means the iteration budget ran out. The batch retains such rows and returns a nonzero exit code. The parser expects English console output from the generated slope scripts.
 
-**Scope** — This teaching example does not calculate a factor of safety or establish field performance. Tunnel, excavation and triaxial templates remain experimental. Run trusted scripts only, in a dedicated console process.
+## Native strength reduction
+
+With the same console path, choose a new directory and run the 45° teaching case.
+
+```powershell
+flac3d-workflow fos -c examples/slope_config.yaml --flac3d-path $solver --output-dir runs/fos45 --resolution 0.01 --timeout 600
+```
+
+The command checks gravity equilibrium before invoking FLAC3D strength reduction. It restores both bounding states and reads their factors from FISH. Inspect `fos.json`, `gravity/solver.log`, `solver.log` and the three `sr-*.sav` files. The example returns approximately 2.46 with stable and unstable bounds of 2.45313 and 2.46094. The search interval is a numerical tolerance. The timeout applies separately to each stage. Failed checks produce a nonzero exit code and no new result.
+
+**Scope** — This homogeneous teaching model has no field calibration or verified mesh independence. Do not use the example to establish site safety. Tunnel, excavation and triaxial templates remain experimental. Run trusted scripts only, in a dedicated console process.
 
 ## Test the workflow
 
@@ -50,4 +60,4 @@ python -m pip install -e ".[dev]"
 python -m pytest -q -rs
 ```
 
-To include the three live console tests, set `$env:FLAC3D_CONSOLE = $solver` before running pytest. For bug reports, include the software versions, a minimal anonymized YAML file and the relevant log excerpt.
+To include the five live console tests, set `$env:FLAC3D_CONSOLE = $solver` before running pytest. For bug reports, include the software versions, a minimal anonymized YAML file and the relevant log excerpt.

@@ -46,7 +46,23 @@ flac3d-workflow report runs/angles/model_001/crest.his -o runs/45.html
 | model_001 | 45° | 9.8549e-6 | 680 | -0.157806 |
 | model_002 | 55° | 9.9357e-6 | 910 | -0.142793 |
 
-**使用边界**　这是 12 × 2 × 8 个单元的教学模型。改变坡角同时改变平台宽度与监测点位置，表中数据不能用来给边坡安全性排序。没有进行网格无关性验证、现场标定或强度折减计算。示例参数为演示值，不能作为工程设计依据。隧道、基坑、三轴模板为实验草稿，尚未验证与 FLAC3D 7 的兼容性。
+**使用边界**　这是 12 × 2 × 8 个单元的教学模型。改变坡角同时改变平台宽度与监测点位置，表中数据不能用来给边坡安全性排序。尚未证明网格无关性，也未做现场标定。位移分析和下方的强度折减是独立命令。示例参数为演示值，不能作为工程设计依据。隧道、基坑、三轴模板为实验草稿，尚未验证与 FLAC3D 7 的兼容性。
+
+## 强度折减法计算安全系数
+
+使用已授权的 FLAC3D 7.0 控制台，将上文的 `$solver` 指向可执行文件。每次指定一个尚不存在的输出目录。
+
+```powershell
+flac3d-workflow fos -c examples/slope_config.yaml --flac3d-path $solver --output-dir runs/fos45 --resolution 0.01 --timeout 600
+Get-Content runs/fos45/fos.json
+```
+
+程序先验证自重平衡和单元数，然后恢复存档，调用 FLAC3D 原生强度折减命令。程序分别恢复稳定与失稳存档，读取各自的折减系数。45° 教学算例得到约 **2.46**，稳定端为 2.45313，失稳端为 2.46094。区间宽度反映本次搜索的分辨率，不能描述工程不确定性。
+
+- `gravity/solver.log` 保存自重阶段日志，`solver.log` 保存折减日志。超时按每个阶段单独计算。
+- `sr-Init.sav`、`sr-Stable.sav` 和 `sr-Unstable.sav` 可分别用于复查初始、稳定和失稳状态。
+- `--resolution` 支持 0.001 至 0.05，默认 0.01。自重阶段达到步数上限、文件缺失或区间校验失败时，程序返回非零退出码，不生成本次结果。
+- 仅支持单组均质边坡参数。详见[实测数据和适用范围](docs/fos.md)。
 
 ## Python API
 
@@ -60,7 +76,7 @@ model.generate().save("slope.dat")
 
 ## English quick start
 
-Run the first three commands above to recreate the crest displacement chart from a bundled FLAC3D 7 history. No solver is needed for reporting. A separately licensed console is required to run the models. The slope example demonstrates gravity loading on a coarse mesh. It does not estimate a safety factor. Other templates are experimental.
+Run the first three commands above to recreate the crest displacement chart from a bundled FLAC3D 7 history. No solver is needed for reporting. A separately licensed console is required to run the models. The slope example demonstrates gravity loading on a coarse mesh. Use the separate `fos` command for strength reduction. Other templates are experimental.
 ## 网格加密与批量验收
 
 将下列命令放在仓库根目录的 PowerShell 中运行。先将 $solver 设为本机 FLAC3D 7.0 控制台程序的完整路径。命令使用工作区源码，安装依赖后即可运行。
