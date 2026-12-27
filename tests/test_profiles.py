@@ -45,7 +45,7 @@ def test_profile_console(tmp_path, monkeypatch, window):
     root, errors = window
     app = Workbench(root, tmp_path, os.environ["FLAC3D_CONSOLE"])
     root.update()
-    assert app.stage_id == -1 and not app.entries
+    assert app.kind == "profile" and not app.entries["points"].get()
     app.import_file(SOURCE)
     root.update()
     raw = app.raw()
@@ -71,12 +71,13 @@ def test_profile_console(tmp_path, monkeypatch, window):
     project = tmp_path / "demo.json"
     monkeypatch.setattr("tkinter.filedialog.asksaveasfilename", lambda **kw: str(project))
     app.save_btn.invoke()
-    app.back.invoke()
+    app.new("road")
     app.open_project(project)
     assert prepare("profile", app.raw()) == expected
-    for stage in [1, 2]:
-        app.go.invoke()
-        assert app.stage_id == stage
+    app.magnify(1.25)
+    app.toggle_grid()
+    assert app.zoom == 1.25 and not app.grid.get()
+    app.fit()
     app.go.invoke()
     deadline = time.monotonic() + 1200
     while app.busy and time.monotonic() < deadline and not errors:

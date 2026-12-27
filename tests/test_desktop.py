@@ -30,19 +30,16 @@ def test_desktop_console(tmp_path, window):
     app = Workbench(root, tmp_path, SOLVER)
     root.update()
     for i, kind in enumerate(["slope", "road"]):
-        app.home("samples")
-        app.switch[i].invoke()
+        app.examples.invoke(i)
+        root.update()
         assert app.kind == kind
-        assert app.stage_id == 0
-        app.go.invoke()
-        assert app.stage_id == 1
+        app.focus_node("rock")
+        root.update()
+        assert app.selected == "rock"
         app.entries["density"].set("invalid")
         app.go.invoke()
         assert not app.busy and app.data is None
-        assert app.stage_id == 1
         app.entries["density"].set("2500")
-        app.go.invoke()
-        assert app.stage_id == 2
         app.go.invoke()
         deadline = time.monotonic() + 1200
         while app.busy and time.monotonic() < deadline and not errors:
@@ -77,15 +74,15 @@ def test_desktop_console(tmp_path, window):
         app.slider.set(30)
         root.update()
         assert "1200" in app.step["text"]
-        app.go.invoke()
+        app.focus_node("rock")
+        root.update()
         app.entries["density"].set("2600")
         assert app.data is None and app.mode == 0 and not app.playing
         app.load(path)
         assert app.mode == 1 and not errors, errors
-    app.go.invoke()
+    app.tabs[0].invoke()
+    root.update()
     app.entries["width"].set("8")
-    app.go.invoke()
-    app.go.invoke()
     app.go.invoke()
     deadline = time.monotonic() + 180
     while app.busy and time.monotonic() < deadline and not errors:
