@@ -26,6 +26,8 @@ class SlopeSpec:
     platforms: tuple[float, ...] = ()
 
     terrain: tuple[tuple[float, float], ...] = ()
+    # Optional (vertical rise, face angle) in order from toe to crest.
+    bench_faces: tuple[tuple[float, float], ...] = ()
 
     @classmethod
     def from_mapping(cls, params: Mapping) -> "SlopeSpec":
@@ -73,6 +75,23 @@ class SlopeSpec:
         ):
             raise ValueError("Use up to 32 positive platform widths from toe to crest")
         object.__setattr__(self, "platforms", tuple(widths))
+        faces = p.pop("bench_faces")
+        if not isinstance(faces, (tuple, list)) or (
+            faces
+            and (
+                len(faces) != len(widths)
+                or any(
+                    not isinstance(face, (tuple, list))
+                    or len(face) != 2
+                    or any(type(v) not in (int, float) or not math.isfinite(v) for v in face)
+                    or face[0] <= 0
+                    or not 0 < face[1] < 90
+                    for face in faces
+                )
+            )
+        ):
+            raise ValueError("Provide one positive rise and angle per bench")
+        object.__setattr__(self, "bench_faces", tuple(map(tuple, faces)))
         for key, value in p.items():
             if type(value) not in (int, float) or not math.isfinite(value):
                 raise ValueError(f"{key} must be a finite number")
@@ -90,6 +109,8 @@ class SlopeSpec:
         scale = p["mesh_scale"]
         if type(scale) is not int or not 1 <= scale <= 3:
             raise ValueError("mesh_scale must be 1, 2 or 3")
+        if faces and not math.isclose(sum(h for h, _ in faces), self.height):
+            raise ValueError("Bench rises must sum to the total height")
         if math.radians(self.angle) == 0 or self.run + sum(self.platforms) >= self.width:
             raise ValueError("Width must exceed horizontal slope run")
 
@@ -97,7 +118,16 @@ class SlopeSpec:
     def run(self) -> float:
         if self.terrain:
             return self.terrain[-1][0]
+        if self.bench_faces:
+            return sum(h / math.tan(math.radians(a)) for h, a in self.bench_faces)
         return self.height / math.tan(math.radians(self.angle))
+
+    @property
+    def overall_angle(self) -> float:
+        """Toe-to-crest inclination of a benched or single-face slope."""
+        if self.terrain:
+            raise ValueError("Free profiles require explicit toe and crest points")
+        return math.degrees(math.atan2(self.height, self.run + sum(self.platforms[:-1])))
 
     @property
     def bench(self) -> float:
@@ -112,9 +142,14 @@ class SlopeSpec:
         x, z = self.bench, self.height / 2
         points = [(0.0, z), (x, z)]
         count = len(self.platforms) or 1
-        for width in self.platforms or (0.0,):
-            x += self.run / count
-            z += self.height / count
+        for i, width in enumerate(self.platforms or (0.0,)):
+            if self.bench_faces:
+                rise, angle = self.bench_faces[i]
+                x += rise / math.tan(math.radians(angle))
+                z += rise
+            else:
+                x += self.run / count
+                z += self.height / count
             points.append((x, z))
             if width:
                 x += width

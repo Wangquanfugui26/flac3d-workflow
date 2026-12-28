@@ -15,7 +15,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import numpy as np
 
-from .cases import CASES, OPTIONS, defaults, prepare, normalize
+from .cases import CASES, OPTIONS, defaults, prepare, normalize, slope_name
 from .core.grid import preview
 from .monitor import Monitor
 from .motion import read_motion, displaced, folded
@@ -67,7 +67,7 @@ def row(parent, color="white", **pack):
 
 
 NAMES = {
-    "slope": "\u56db\u7ea7\u8fb9\u5761",
+    "slope": "台阶式边坡",
     "road": "\u77e9\u5f62\u5df7\u9053",
     "profile": "\u81ea\u5b9a\u4e49\u5730\u8868",
 }
@@ -142,6 +142,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
         self.folder = self.data = self.timer = self.project = None
         self.mode, self.kind, self.layer = 0, "profile", 0
         self.entries = {}
+        self.bench_summary = tk.StringVar()
         self.pan = [0, 0]
         self.zoom = 1.0
         self.grid = tk.BooleanVar(value=True)
@@ -181,6 +182,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
             "文件(F)",
             [
                 ("新建地表工程", lambda: self.new("profile"), "Ctrl+N"),
+                ("新建台阶式边坡", lambda: self.new("slope"), ""),
                 ("新建矩形巷道", lambda: self.new("road"), ""),
                 ("打开工程…", self.open_project, "Ctrl+O"),
                 ("导入剖面…", self.import_file, "Ctrl+I"),
@@ -225,7 +227,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
         self.examples = menu(
             "示例(E)",
             [
-                ("四级台阶边坡", lambda: self.new("slope"), ""),
+                (slope_name(4), lambda: self.new("slope"), ""),
                 ("矩形巷道开挖", lambda: self.new("road"), ""),
                 ("圆形巷道开挖", self.circle, ""),
             ],
@@ -524,6 +526,9 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
             if road:
                 option("shape", "巷道断面")
             option("density_level", "自动划网")
+            if self.kind == "slope":
+                self.bench_table()
+                self.header(self.prop, "计算域")
         if key == "rock" and road:
             option("law", "本构模型")
         for k, name, unit, *_ in CASES[self.kind]:
@@ -551,7 +556,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
         hints = {
             "geometry": "断面尺寸输入偶数米 · 厚度 2 m"
             if self.kind == "road"
-            else "从坡脚向上编号，顶平台至右边界"
+            else "最后一行无平台宽度，坡顶延伸单独设置"
             if self.kind == "slope"
             else "双击视图恢复全图",
             "rock": "按外接圆换算强度参数"
@@ -641,9 +646,87 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
             self.status.configure(text=str(exc), fg="#b04c23")
             return False
 
+    def bench_vars(self, item):
+        variables = {
+            k: tk.StringVar(value=6 if k == "width" and item.get(k) is None else item[k])
+            for k in ("height", "angle", "width")
+        }
+        for v in variables.values():
+            v.trace_add("write", self.changed)
+        return variables
+
+    def resize_benches(self, count):
+        if self.busy or self.kind != "slope" or count == self.count or not 1 <= count <= 32:
+            return
+        while len(self.bench_rows) < count:
+            last = self.bench_rows[-1]
+            self.bench_rows.append(
+                self.bench_vars(dict(height=last["height"].get(), angle=last["angle"].get(), width=6))
+            )
+        if self.name.get() == slope_name(self.count):
+            self.name.set(slope_name(count))
+        self.count = count
+        self.editor("geometry")
+        self.changed()
+
+    def bench_table(self):
+        line = row(self.prop, "#e3e7eb")
+        label(line, "台阶数量", 13, anchor="w", padx=6).pack(side="left")
+        self.count_box = ttk.Combobox(
+            line, values=list(range(1, 33)), state="readonly", font=(FONT, -13), width=5
+        )
+        self.count_box.set(self.count)
+        self.count_box.pack(side="right", padx=4, pady=2)
+        self.count_box.bind(
+            "<<ComboboxSelected>>", lambda _: self.resize_benches(int(self.count_box.get()))
+        )
+        label(line, "坡脚 → 坡顶", 12, MUTED).pack(side="right", padx=4)
+        table = row(self.prop, "#dce2e9")
+        for j, title in enumerate(("编号", "高度 m", "坡面角 °", "平台宽 m")):
+            table.columnconfigure(j, weight=(2, 3, 3, 4)[j], uniform="bench")
+            label(table, title, 12, INK, anchor="center", pady=4).grid(row=0, column=j, sticky="ew")
+        for n, record in enumerate(self.bench_rows[: self.count], 1):
+            label(table, f"台阶 {n}", 12, INK).grid(row=n, column=0, sticky="nsew")
+            for j, k in enumerate(("height", "angle", "width"), 1):
+                if j == 3 and n == self.count:
+                    label(table, "—", 13, MUTED).grid(row=n, column=j, sticky="nsew")
+                    continue
+                cell = tk.Entry(
+                    table,
+                    textvariable=record[k],
+                    font=("Consolas", -14),
+                    width=4,
+                    justify="center",
+                    bd=0,
+                    highlightthickness=1,
+                    highlightbackground="#dce2e9",
+                    highlightcolor="#448ccd",
+                )
+                cell.grid(row=n, column=j, sticky="ew", ipady=4)
+        tk.Label(
+            self.prop,
+            textvariable=self.bench_summary,
+            bg="#edf3f7",
+            fg="#204968",
+            anchor="w",
+            padx=6,
+            pady=5,
+            font=(FONT, -13, "bold"),
+        ).pack(fill="x")
+
     def raw(self):
+        values = {k: v.get() for k, v in self.entries.items()}
+        if self.kind == "slope":
+            values["benches"] = [
+                dict(
+                    height=item["height"].get(),
+                    angle=item["angle"].get(),
+                    width=item["width"].get() if n < self.count else None,
+                )
+                for n, item in enumerate(self.bench_rows[: self.count], 1)
+            ]
         return {
-            **{k: v.get() for k, v in self.entries.items()},
+            **values,
             "probes": self.probes,
             "name": self.name.get().strip() or NAMES[self.kind],
         }
@@ -667,10 +750,21 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
             if math.isfinite(float(x)) and math.isfinite(float(z))
         ]
         self.sync_points()
-        self.name = tk.StringVar(
-            value=values.get("name", values["shape"] + "巷道" if kind == "road" else NAMES[kind])
+        self.bench_rows = (
+            [self.bench_vars(item) for item in values.get("benches", [])] if kind == "slope" else []
         )
-        self.entries = {k: tk.StringVar(value=values.get(k, v)) for k, v in defaults(kind).items()}
+        self.count = len(self.bench_rows)
+        default_name = (
+            slope_name(self.count)
+            if kind == "slope"
+            else values["shape"] + "巷道"
+            if kind == "road"
+            else NAMES[kind]
+        )
+        self.name = tk.StringVar(value=values.get("name", default_name))
+        self.entries = {
+            k: tk.StringVar(value=values.get(k, v)) for k, v in defaults(kind).items() if k != "benches"
+        }
         if kind == "profile":
             self.entries["points"] = tk.StringVar(value=values.get("points", ""))
         for v in self.entries.values():
@@ -688,7 +782,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
     def rename(self, *_):
         self.dirty = True
         self.tree.item("root", text=self.name.get() or NAMES[self.kind])
-        self.win.title(f"{self.name.get()}    —    岩土工作台 0.8")
+        self.win.title(f"{self.name.get()}    —    岩土工作台 0.8.1")
 
     def node_names(self):
         road = self.kind == "road"
@@ -711,7 +805,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
         try:
             spec = prepare(self.kind, self.raw())
             if spec.platforms[-1] < spec.bench - 1e-6:
-                raise ValueError("自由折点需对称外延，请先使顶平台长度不小于坡脚外延")
+                raise ValueError("自由折点需对称外延，坡顶延伸应不短于坡脚延伸")
             pts = list(spec.profile[1:-1])
             if spec.platforms[-1] > spec.bench + 1e-6:
                 pts.append((spec.width - spec.bench, 1.5 * spec.height))
@@ -796,6 +890,9 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
         self.property_title.configure(text="属性   /   计算结果")
         stats = self.stats
         rows = [("单元数", stats["zones"])]
+        if self.kind == "slope":
+            spec = prepare(self.kind, self.raw())
+            rows.extend([("台阶数量", self.count), ("整体边坡角", f"{spec.overall_angle:.2f}°")])
         rows += (
             [
                 ("顶板下沉", f"{stats['roof']:.3f} mm"),
@@ -1046,6 +1143,10 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
             error = str(exc)
             p = None
         self.param = p
+        if self.kind == "slope":
+            self.bench_summary.set(
+                f"总坡高  {p.height:g} m     整体边坡角  {p.overall_angle:.2f}°" if p else "请检查参数"
+            )
         rw = w - 115 if self.mode else w
         xmax, zmax = (100, 60) if not p else (40, 40) if road else (p.width, p.height * 1.5)
         s = self.scale = min((rw - 128) / xmax, (h - 134) / zmax) * self.zoom
@@ -1106,6 +1207,10 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
                 title = f"{shape}巷道   /   {dim}   ·   厚 2 m"
             else:
                 title = f"高差 {p.height:g} m   ·   宽 {p.width:.2f} m   ·   厚 {p.depth:g} m"
+                if self.kind == "slope":
+                    title = (
+                        f"{self.count} 个台阶   ·   整体边坡角 {p.overall_angle:.2f}°   ·   " + title
+                    )
             title += f"    |    {spacing}网格   {len(polys) * 2:,} 单元"
             if self.angle is not None:
                 self.render_solid(p, w, h, None)
@@ -1116,7 +1221,18 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
                     c.create_line(pts, width=2, fill=ink)
                     for i, (a, b) in enumerate(pts[1:-1], 1):
                         c.create_oval(a - 3, b - 3, a + 3, b + 3, outline="#161f27", fill="#ffd682")
-                        if len(pts) <= 15:
+                        if self.kind == "slope":
+                            if i % 2 and len(pts) <= 18 and (pts[i + 1][0] - a) > 30:
+                                u, v = pts[i + 1]
+                                c.create_text(
+                                    (a + u) / 2 - 9,
+                                    (b + v) / 2 - 14,
+                                    text=f"台阶 {(i + 1) // 2}",
+                                    fill=ink,
+                                    font=(FONT, -12),
+                                    anchor="e",
+                                )
+                        elif len(pts) <= 15:
                             c.create_text(a, b - 14, text=f"P{i}", fill=ink, font=("Consolas", -12))
         if self.angle is None:
             self.markers()

@@ -14,11 +14,8 @@ ROCK = [
 ]
 CASES = {
     "slope": [
-        ("rise", "单级高度", "m", 10, 4, 20),
-        ("angle", "单级坡角", "°", 45, 25, 65),
-        *[(f"w{i}", f"平台 {i} 宽度", "m", width, 3, 18) for i, width in enumerate((8, 6, 6), 1)],
-        ("w4", "顶平台总长", "m", 60, 3, 120),
-        ("margin", "坡脚外延", "m", 20, 12, 100),
+        ("margin", "坡脚水平延伸长度", "m", 20, 12, 100),
+        ("crest", "坡顶水平延伸长度", "m", 60, 3, 120),
         ("factor", "回放折减系数", "", 3.2, 1, 10),
         *ROCK,
     ],
@@ -36,7 +33,7 @@ CASES = {
 }
 
 
-CASES["profile"] = [("margin", "两侧各延伸", "m", 20, 12, 100), *CASES["slope"][7:]]
+CASES["profile"] = [("margin", "两侧各延伸", "m", 20, 12, 100), *CASES["slope"][2:]]
 for kind in CASES:
     CASES[kind].append(("dilation", "剪胀角", "°", 0, 0, 60))
     if kind != "road":
@@ -48,16 +45,74 @@ OPTIONS = {
 }
 
 
+def legacy_benches(raw):
+    return [
+        dict(
+            height=raw.get("rise", 10),
+            angle=raw.get("angle", 45),
+            width=raw.get(f"w{i}", w) if i < 4 else None,
+        )
+        for i, w in enumerate((8, 6, 6, None), 1)
+    ]
+
+
+def slope_name(count):
+    return f"台阶式边坡（{count} 个台阶）"
+
+
 def normalize(kind, raw):
     values = dict(raw)
-    if kind == "slope" and "density_level" not in raw and "w4" in raw:
-        values["w4"] = float(raw["w4"]) + float(raw["margin"])
+    if kind == "slope":
+        # Pre-0.8.1 projects used one rise/angle, three widths and a top length.
+        if "w4" in raw:
+            values["crest"] = raw["w4"]
+            if "density_level" not in raw:
+                values["crest"] = float(raw["w4"]) + float(raw["margin"])
+        if "benches" not in raw or any(k in raw for k in ("rise", "angle", "w1", "w2", "w3")):
+            values["benches"] = legacy_benches(raw)
+        for k in ("rise", "angle", "w1", "w2", "w3", "w4"):
+            values.pop(k, None)
+        if isinstance(values["benches"], (list, tuple)) and values.get("name") in (
+            "四级边坡",
+            "四级台阶边坡",
+        ):
+            values["name"] = slope_name(len(values["benches"]))
     return {**defaults(kind), **values}
+
+
+def bench_geometry(rows):
+    if not isinstance(rows, (tuple, list)) or not 1 <= len(rows) <= 32:
+        raise ValueError("台阶数量应为 1 至 32")
+    faces = []
+    widths = []
+    for i, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            raise ValueError(f"请检查台阶 {i} 的参数")
+
+        def read_value(key, name, lo, hi, unit):
+            try:
+                v = float(row[key])
+            except (ValueError, KeyError, TypeError):
+                raise ValueError(f"台阶 {i} 的{name}需要填写数字") from None
+            if not lo <= v <= hi:
+                raise ValueError(f"台阶 {i} 的{name}范围为 {lo} – {hi} {unit}")
+            return v
+
+        faces.append(
+            (read_value("height", "高度", 4, 20, "m"), read_value("angle", "坡面角", 25, 65, "°"))
+        )
+        if i < len(rows):
+            widths.append(read_value("width", "平台宽度", 3, 18, "m"))
+        elif row.get("width") not in (None, ""):
+            raise ValueError("最后一个台阶不设平台宽度，请在计算域中设置坡顶水平延伸长度")
+    return tuple(faces), tuple(widths)
 
 
 def defaults(kind):
     p = {row[0]: row[3] for row in CASES[kind]}
     p["density_level"] = "标准"
+    if kind == "slope":
+        p["benches"] = legacy_benches({})
     if kind == "road":
         p.update(shape="矩形", law="Mohr-Coulomb")
     return p
@@ -120,14 +175,16 @@ def prepare(kind, raw):
             terrain=terrain,
             max_steps=30000,
         )
-    widths = tuple(p[f"w{i}"] for i in range(1, 5))
-    h = 4 * p["rise"]
-    width = p["margin"] + sum(widths) + h / math.tan(math.radians(p["angle"]))
+    faces, intermediate = bench_geometry(raw["benches"])
+    widths = intermediate + (p["crest"],)
+    h = sum(rise for rise, _ in faces)
+    width = p["margin"] + sum(widths) + sum(rise / math.tan(math.radians(a)) for rise, a in faces)
     return SlopeSpec(
         **material,
         height=h,
         top_inclusive=True,
-        angle=p["angle"],
+        angle=faces[0][1],
+        bench_faces=faces,
         width=width,
         depth=4,
         platforms=widths,

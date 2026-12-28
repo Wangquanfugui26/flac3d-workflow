@@ -1,6 +1,6 @@
 # flac3d-workflow
 
-**[岩土工作台 0.8 使用指南](docs/desktop.md)** · 安装后运行 `flac3d-desktop`，导入地表剖面或使用四级边坡、矩形和圆形巷道示例。支持三维单元查询、节点变形回放、多测点对比和科研出图。用 `python -m pip install ".[video]"` 可选装 MP4 编码依赖。
+**[岩土工作台 0.8.1 使用指南](docs/desktop.md)** · 安装后运行 `flac3d-desktop`，导入地表剖面或使用台阶式边坡、矩形和圆形巷道示例。每个台阶的高度、坡面角和平台宽度可分别编辑，界面自动计算整体边坡角。支持三维单元查询、节点变形回放、多测点对比和科研出图。用 `python -m pip install ".[video]"` 可选装 MP4 编码依赖。
 
 [English guide](README.en.md) · [GitHub](https://github.com/Wangquanfugui26/flac3d-workflow)
 
@@ -118,9 +118,9 @@ summary.csv 的 input_ 列对应 YAML 输入，log 列相对于批次目录。st
 
 分类器针对本项目生成的 FLAC3D 7 英文控制台日志。自定义脚本需结合原始日志核对。[查看实测记录](docs/validation.md)。
 
-## 命令行对照样板（原四级边坡与矩形巷道）
+## 命令行对照样板（台阶式边坡与矩形巷道）
 
-此处保留 106 m 宽的旧几何供复核。桌面工作台 0.7 默认使用 140 m 宽的模型，见[右边界对照结果](docs/desktop.md)。
+此处保留 106 m 宽的旧几何供复核。桌面工作台自 0.7 起默认使用 140 m 宽的模型，见[右边界对照结果](docs/desktop.md)。
 
 以下为自编教学算例。材料与边界仅作演示，未做网格及边界敏感性评估。使用新的运行目录，先设置 FLAC3D_CONSOLE 为本机授权控制台路径。
 
@@ -132,7 +132,7 @@ if ($LASTEXITCODE -eq 0) {
 }
 ~~~
 
-platforms 按从坡脚到坡顶的顺序给出每个坡面之后的平台宽度，单位 m。总高按平台数量等分，角度指单个坡面。省略该项时保持原单坡面。样板四级各高 10 m，坡角 45°，平台宽 8、6、6、6 m，顶部最后 6 m 与后方延伸区同高。水平投影合计 66 m，两侧各留 20 m，基底厚 20 m，沿 Y 方向拉伸 4 m。材料采用均质 Mohr-Coulomb 模型。检查输出中的边界接触提示和网格质量。
+platforms 按从坡脚到坡顶的顺序给出每个坡面之后的平台宽度，单位 m。总高按平台数量等分，角度指单个坡面。省略该项时保持原单坡面。样板含 4 个台阶，各高 10 m，坡角 45°，三个台阶间平台宽 8、6、6 m，最后的 6 m 与坡顶后方延伸区同高。水平投影合计 66 m，两侧各留 20 m，基底厚 20 m，沿 Y 方向拉伸 4 m。材料采用均质 Mohr-Coulomb 模型。检查输出中的边界接触提示和网格质量。
 
 ~~~powershell
 flac3d-workflow solve examples/roadway_initial.dat --executable $exe --output-dir runs/road

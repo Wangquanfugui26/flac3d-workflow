@@ -1,6 +1,6 @@
 # flac3d-workflow
 
-**[Desktop workbench 0.8](docs/desktop.md)** · Run `flac3d-desktop` after installation. Import a surface profile or use the bench slope, rectangular or circular roadway examples. Inspect cells in 3D, replay recorded nodal motion, compare probes and export figures or animations. Install with `python -m pip install ".[video]"` for optional MP4 encoding. The UI is in Chinese.
+**[Desktop workbench 0.8.1](docs/desktop.md)** · Run `flac3d-desktop` after installation. Import a surface profile or use the benched slope, rectangular or circular roadway examples. Edit bench heights, face angles and berm widths individually and see the overall slope angle. Inspect cells in 3D, replay recorded nodal motion, compare probes and export figures or animations. Install with `python -m pip install ".[video]"` for optional MP4 encoding. The UI is in Chinese.
 
 [Solver interface](docs/architecture.md) · Only FLAC3D is connected. Use `--solver flac3d` and `--executable` or keep your existing commands.
 
