@@ -19,6 +19,11 @@ from .runner import FLAC3DRunner, SolverConfig
 COUNT = 31
 INTERVAL = 40
 DUMP = EXPORT[EXPORT.index("fish define") : EXPORT.index("[export_fields]")]
+DUMP = DUMP.replace(
+    "        io.out(row)",
+    """        io.out(row)
+        io.out(string.build('S,%1,%2',zone.id(z),zone.stress.zz(z)))""",
+)
 SAMPLE = """[io.out('FRAME,' + string(global.step))]
 [export_fields]
 """
@@ -130,6 +135,48 @@ def section(block, expected, mid, volume=None):
             volume["ids"] = [i for i, _ in outer]
             volume["quads"] = [q for _, q in outer]
             volume["frames"] = []
+            # Topology is invariant for all 31 samples and the separate end state.
+            node_order = sorted(nodes)
+            zone_order = sorted(zones)
+            lookup = {n: i for i, n in enumerate(node_order)}
+            cells = {z: i for i, z in enumerate(zone_order)}
+            middle = [(i, tuple(zones[i][2][j] for j in FACES[0])) for i in zone_order]
+            middle = [(i, q) for i, q in middle if all(nodes[j][1] == mid for j in q)]
+            volume["node_order"] = node_order
+            volume["cell_order"] = zone_order
+            volume["xyz"] = np.array([nodes[i][:3] for i in node_order])
+            volume["connectivity"] = {i: zones[i][2] for i in zone_order}
+            volume["motion"] = {
+                "zone_ids": np.array(zone_order),
+                "point_ids": np.array(node_order),
+                "disp": [],
+                "szz": [],
+            }
+            for prefix, items in (("section", middle), ("surface", outer)):
+                volume["motion"][prefix + "_faces"] = np.array(
+                    [[lookup[j] for j in q] for _, q in items], dtype=np.int32
+                )
+                volume["motion"][prefix + "_zones"] = np.array(
+                    [cells[i] for i, _ in items], dtype=np.int32
+                )
+        if len(nodes) != len(volume["node_order"]) or any(
+            zones[i][2] != q for i, q in volume["connectivity"].items()
+        ):
+            raise ValueError("单元连接关系发生变化")
+        pts = np.asarray([nodes[i] for i in volume["node_order"]])
+        if not np.array_equal(pts[:, :3], volume["xyz"]):
+            raise ValueError("小应变模型节点坐标不一致")
+        stress = {}
+        for line in block.splitlines():
+            if line.startswith("S,"):
+                _, sid, value = line.split(",")
+                if int(sid) in stress:
+                    raise ValueError("重复的应力记录")
+                stress[int(sid)] = float(value) / 1e6
+        if stress.keys() != zones.keys() or not np.isfinite(list(stress.values())).all():
+            raise ValueError("竖向应力记录不完整")
+        volume["motion"]["disp"].append(pts[:, 3:])
+        volume["motion"]["szz"].append([stress[i] for i in volume["cell_order"]])
         records = []
         for zid, quad in zip(volume["ids"], volume["quads"]):
             strain, state, _ = zones[zid]
@@ -256,6 +303,7 @@ zone property cohesion {p.cohesion / factor} friction {phi} dilation {min(p.dila
         if not np.array_equal(mesh, xy):
             raise ValueError("失稳端与回放网格不匹配")
     progress("保存剖面和计算指标")
+    np.savez_compressed(root / "motion.npz", xyz=volume["xyz"], **volume["motion"])
     surface = np.asarray(volume["frames"], dtype=np.float32)
     np.savez_compressed(
         root / "surface.npz", faces=volume["faces"], values=surface[:-1], final=surface[-1]

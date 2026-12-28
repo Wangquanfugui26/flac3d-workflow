@@ -18,6 +18,9 @@ import numpy as np
 from .cases import CASES, OPTIONS, defaults, prepare, normalize
 from .core.grid import preview
 from .monitor import Monitor
+from .motion import read_motion, displaced, folded
+from .inspection import Inspection
+from .publication import Publication
 from .viewport import ViewTools, LAYERS, DASH, read_volume, rgb
 from .import_view import import_surface
 from .profiles import coordinates
@@ -120,7 +123,7 @@ def tool_icon(icon, color):
     return ImageTk.PhotoImage(im.resize((20, 20), Image.Resampling.LANCZOS))
 
 
-class Workbench(ViewTools, Monitor):
+class Workbench(ViewTools, Monitor, Inspection, Publication):
     def __init__(self, win, base=None, executable=None):
         self.win = win
         win.title("岩土工作台   /   FLAC3D Workflow")
@@ -198,7 +201,7 @@ class Workbench(ViewTools, Monitor):
             ],
         )
         for text, var in [("坐标网格", self.grid), ("显示单元边线", self.mesh)]:
-            view.add_checkbutton(label=text, variable=var, command=self.draw)
+            view.add_checkbutton(label=text, variable=var, command=self.display_changed)
         menu(
             "模型(M)",
             [
@@ -214,6 +217,7 @@ class Workbench(ViewTools, Monitor):
                 ("打开计算目录…", self.open_case, ""),
                 ("结果文件夹", self.open_dir, ""),
                 ("三维模型", self.open_3d, ""),
+                ("科研出图与动画…", self.export_dialog, ""),
             ],
         )
         self.history = tk.Menu(result, tearoff=False, postcommand=self.list_history)
@@ -256,6 +260,7 @@ class Workbench(ViewTools, Monitor):
         tool("三维", self.open_3d, "cube")
         tool("显示", self.appearance, "grid", "#008379")
         self.probe_btn = tool("测点", self.toggle_points, "clock", "#ac5507")
+        self.export_btn = tool("出图", self.export_dialog, "save", "#006e64")
         self.open_btn = tool("目录", self.open_dir, "open", "#ae7112")
         self.console = label(top, "", 12, MUTED)
         self.console.pack(side="right", padx=12)
@@ -367,6 +372,7 @@ class Workbench(ViewTools, Monitor):
             state="disabled",
         )
         self.log.pack(fill="both", expand=True)
+        self.setup_inspection()
         self.setup_plot(right, bottom)
         self.note("就绪    Ctrl+I 导入剖面    |    在工程树中选择对象编辑属性    |    F5 计算")
 
@@ -405,7 +411,7 @@ class Workbench(ViewTools, Monitor):
     def help(self):
         messagebox.showinfo(
             "工作区操作",
-            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、材料或计算条件，修改左下方属性。\nF5 启动求解。结果菜单可打开以往记录。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。\n测点模式下单击中剖面查看回放曲线。坐标为模型局部坐标。",
+            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、材料或计算条件，修改左下方属性。\nF5 启动求解。结果菜单可打开以往记录。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。\n单击锁定单元读数，Esc 解除。右键可布点、切换网格或出图。\n测点模式下单击中剖面布点，勾选对比，点击曲线定位计算步。\n坐标为模型局部坐标。变形倍数仅影响显示。",
         )
 
     def refresh_console(self):
@@ -650,7 +656,10 @@ class Workbench(ViewTools, Monitor):
         self.mode = 0
         self.dirty = False
         values = normalize(kind, raw or defaults(kind))
-        self.volume = self.solid = self.angle = None
+        self.volume = self.solid = self.angle = self.motion = self.pin = self.pin_item = None
+        self.factor.set("原形")
+        self.metric.configure(values=self.metric_names(False))
+        self.metric.current(0)
         self.view.set("中剖面")
         self.probes = [
             [float(x), float(z)]
@@ -679,7 +688,7 @@ class Workbench(ViewTools, Monitor):
     def rename(self, *_):
         self.dirty = True
         self.tree.item("root", text=self.name.get() or NAMES[self.kind])
-        self.win.title(f"{self.name.get()}    —    岩土工作台 0.7")
+        self.win.title(f"{self.name.get()}    —    岩土工作台 0.8")
 
     def node_names(self):
         road = self.kind == "road"
@@ -692,7 +701,7 @@ class Workbench(ViewTools, Monitor):
         if self.kind == "road" and self.name.get() in ("矩形巷道", "圆形巷道"):
             self.name.set(self.entries["shape"].get() + "巷道")
         self.node_names()
-        self.solid = self.volume = None
+        self.solid = self.volume = self.motion = self.pin = None
         self.dirty = True
         self.data = self.folder = None
         self.show(0)
@@ -754,6 +763,8 @@ class Workbench(ViewTools, Monitor):
             return
         self.stop()
         self.mode = mode
+        if not mode:
+            self.pin = None
         if mode:
             key = "movie" if mode == 2 else "fields"
             if self.tree.selection() != (key,):
@@ -768,8 +779,9 @@ class Workbench(ViewTools, Monitor):
         for i, b in enumerate(self.tabs):
             b.configure(state="disabled" if i and self.data is None else "normal")
             self.mark(b, i == mode)
-        for b in self.layers:
-            b.configure(state="normal" if mode else "disabled")
+        for i, b in enumerate(self.layers):
+            b.configure(state="normal" if mode and (i != 4 or self.motion is not None) else "disabled")
+        self.export_btn.configure(state="normal" if mode else "disabled")
         if mode and self.volume is None:
             self.angle = None
             self.view.set("中剖面")
@@ -806,6 +818,8 @@ class Workbench(ViewTools, Monitor):
             self.prop, text="显示单元边线", variable=self.mesh, command=self.draw, bg="white"
         ).pack(anchor="w")
 
+        self.inspector()
+
     def mark(self, b, active):
         b.configure(bg="#285c88" if active else "#f4f6f8", fg="white" if active else INK)
 
@@ -823,7 +837,7 @@ class Workbench(ViewTools, Monitor):
         if not self.exe or not Path(self.exe).is_file():
             return
         folder = self.base / (kind + datetime.now().strftime("-%Y%m%d-%H%M%S-%f"))
-        self.data = self.folder = None
+        self.data = self.folder = self.motion = self.pin = None
         self.note(self.name.get() + "  /  开始计算")
         self.set_busy(True)
         self.started = time.monotonic()
@@ -887,7 +901,10 @@ class Workbench(ViewTools, Monitor):
             if np.any(data["xy"].max(axis=(0, 1)) <= 0):
                 raise ValueError("Invalid geometry")
             vol = read_volume(path / "surface.npz")
+            motion = read_motion(path / "motion.npz", data, vol, stats["zones"])
             self.form(kind, raw=raw)
+            self.motion = motion
+            self.metric.configure(values=self.metric_names(motion is not None))
             self.volume = vol
             self.data, self.folder, self.stats = data, path, stats
             self.layer = 3 if kind == "road" else 1
@@ -907,6 +924,9 @@ class Workbench(ViewTools, Monitor):
                 webbrowser.open(self.folder.as_uri())
 
     def close(self):
+        if getattr(self, "exporting", False):
+            messagebox.showinfo("正在出图", "请等待导出完成后关闭。")
+            return
         if self.busy:
             messagebox.showinfo("正在计算", "请等待当前求解完成后关闭，以保留完整结果。")
             return
@@ -914,6 +934,8 @@ class Workbench(ViewTools, Monitor):
             self.win.destroy()
 
     def set_layer(self, layer):
+        if layer == 4 and self.motion is None:
+            layer = 0
         self.layer = layer
         for i, b in enumerate(self.layers):
             self.mark(b, self.mode and layer == i)
@@ -951,6 +973,13 @@ class Workbench(ViewTools, Monitor):
 
     def toggle_grid(self):
         self.grid.set(not self.grid.get())
+        self.display_changed()
+
+    def display_changed(self):
+        try:
+            self.save_preferences()
+        except OSError:
+            pass
         self.draw()
 
     def magnify(self, factor, x=None, y=None):
@@ -969,6 +998,7 @@ class Workbench(ViewTools, Monitor):
         self.draw()
 
     def spin(self, e):
+        self.dragging = True
         if self.angle is None:
             if not self.picking:
                 self.move(e)
@@ -983,6 +1013,8 @@ class Workbench(ViewTools, Monitor):
         self.draw()
 
     def inspect(self, e):
+        if self.mode and self.pin is None:
+            self.show_cell(*self.hit_cell(e.x, e.y))
         if self.angle is not None:
             self.position.configure(text="左键旋转  ·  中键平移  ·  滚轮缩放")
             return
@@ -998,6 +1030,9 @@ class Workbench(ViewTools, Monitor):
         if min(w, h) < 50:
             return
         c.delete("all")
+        self.hits = {}
+        self.cube_hits = {}
+        self.pin_item = None
         self.graph()
         bg, model, grid = self.colors
         c.configure(bg=bg)
@@ -1061,6 +1096,7 @@ class Workbench(ViewTools, Monitor):
                 )
         elif self.mode:
             title = self.draw_field(c, w, h, road)
+            self.show_cell(self.pin, self.pin_item)
         else:
             polys = preview(p)
             spacing = self.entries["density_level"].get()
@@ -1128,10 +1164,20 @@ class Workbench(ViewTools, Monitor):
         if solid:
             self.render_solid(self.param, w, h, colors)
         else:
-            self.paint(data["xy"] * [self.scale, -self.scale] + [self.ox, self.oy], colors)
+            self.display_xy = displaced(data, self.motion, self.frame, self.magnification)
+            self.paint(self.display_xy * [self.scale, -self.scale] + [self.ox, self.oy], colors)
+            self.overlay_section()
         self.legend(w, h, key)
         scene = "外表面" if solid else "中剖面"
-        return f"{title}    /    {LAYERS[layer]}    ·    {scene}    ·    {stats['zones']:,} 单元"
+        badge = f"变形 ×{self.magnification:g}" if self.magnification else "原形"
+        if self.magnification and folded(
+            data["xy"], displaced(data, self.motion, self.frame, self.magnification)
+        ):
+            badge += "   ⚠ 剖面网格折叠"
+            self.alert.configure(text="变形显示产生网格折叠，请减小倍数或切换为自动。")
+        if not solid and self.vectors.get() and self.motion:
+            badge += f" + 矢量 ×{self.magnification or 1:g}"
+        return f"{title}    /    {LAYERS[layer]}    ·    {scene}    ·    {badge}"
 
 
 def main():

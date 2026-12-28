@@ -1,6 +1,6 @@
 # flac3d-workflow
 
-**[Desktop workbench 0.7](docs/desktop.md)** · Run `flac3d-desktop` after installation. Import a DXF surface, XY/XZ table or calibrated raster tracing. Includes editable bench slopes, circular and rectangular openings, mesh presets, native 3D views, configurable contours, section probes with CSV histories and cycle-based replay. The UI is in Chinese.
+**[Desktop workbench 0.8](docs/desktop.md)** · Run `flac3d-desktop` after installation. Import a surface profile or use the bench slope, rectangular or circular roadway examples. Inspect cells in 3D, replay recorded nodal motion, compare probes and export figures or animations. Install with `python -m pip install ".[video]"` for optional MP4 encoding. The UI is in Chinese.
 
 [Solver interface](docs/architecture.md) · Only FLAC3D is connected. Use `--solver flac3d` and `--executable` or keep your existing commands.
 

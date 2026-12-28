@@ -1,6 +1,6 @@
 # flac3d-workflow
 
-**[岩土工作台 0.7 使用指南](docs/desktop.md)** · 安装后运行 `flac3d-desktop`。支持 DXF、CSV 和图片标定描线，支持四级台阶边坡、矩形与圆形巷道、分级网格、原生三维视图、可调色阶、测点曲线和回放。
+**[岩土工作台 0.8 使用指南](docs/desktop.md)** · 安装后运行 `flac3d-desktop`，导入地表剖面或使用四级边坡、矩形和圆形巷道示例。支持三维单元查询、节点变形回放、多测点对比和科研出图。用 `python -m pip install ".[video]"` 可选装 MP4 编码依赖。
 
 [English guide](README.en.md) · [GitHub](https://github.com/Wangquanfugui26/flac3d-workflow)
 

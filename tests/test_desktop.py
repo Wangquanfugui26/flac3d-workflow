@@ -133,6 +133,7 @@ def exercise_view(app, root):
     app.graph()
     assert len(app.plot.find_all()) > 10
     app.remove_point()
+    exercise_motion(app, root)
     app.probe_btn.invoke()
     app.mesh.set(False)
     app.limits.clear()
@@ -202,3 +203,67 @@ def test_bench_grid_gravity(level, tmp_path):
     result = FLAC3DRunner(SolverConfig(SOLVER, timeout_seconds=240)).run_script(str(script))
     assert result.status == "converged" and 0 <= result.ratio <= p.converge_ratio
     assert read_metrics(result.log_content)["zones"] == len(preview(p)) * 2
+
+
+def exercise_motion(app, root):
+    from flac3d_workflow.motion import displaced
+    from types import SimpleNamespace
+    from flac3d_workflow.figures import export_figure
+    from PIL import Image
+
+    section = app.data
+    motion = app.motion
+    assert motion is not None
+    assert motion["disp"].shape[0] == 32 and motion["szz"].shape == (32, app.stats["zones"])
+    assert np.all(motion["disp"][0] == 0)
+    app.set_layer(4)
+    app.factor.set("1")
+    app.vectors.set(True)
+    app.slider.set(30)
+    root.update()
+    app.draw()
+    q = section["nodes"]
+    np.testing.assert_allclose(app.display_xy, section["xy"] + motion["disp"][30, q][:, :, [0, 2]])
+    for i in (20, len(section["xy"]) - 30):
+        x, z = app.display_xy[i].mean(axis=0)
+        a, b = x * app.scale + app.ox, app.oy - z * app.scale
+        app.press(SimpleNamespace(x=a, y=b))
+        idx, item = app.hit_cell(a, b)
+        assert idx == i
+        app.show_cell(idx, item)
+        assert str(section["ids"][idx]) in app.readout.get()
+    assert len(app.probes) == 2
+    app.compare.set(True)
+    app.metric.current(3)
+    app.graph()
+    assert len(app.histories()) == 2
+    records = app.histories()
+    for _, i, series in records:
+        np.testing.assert_allclose(series[:, 4], motion["szz"][:-1, motion["section_zones"][i]])
+        np.testing.assert_allclose(series[:, 5], motion["disp"][:-1, q[i], 0].mean(axis=1) * 1000)
+    app.seek(SimpleNamespace(x=app.trace[0][10]))
+    assert app.slider.get() == 10
+    app.factor.set("自动")
+    app.draw()
+    assert app.magnification > 0
+    app.change_view("轴测")
+    root.update()
+    assert app.hits
+    np.testing.assert_allclose(
+        displaced(app.volume, motion, -1, 1),
+        app.volume["faces"] + motion["disp"][-1, app.volume["nodes"]],
+    )
+    app.change_view("中剖面")
+    if app.kind == "slope":
+        path = app.folder / "proof.png"
+        export_figure(app.capture(), path)
+        with Image.open(path) as im:
+            assert im.size == (2880, 1620)
+            assert im.info["dpi"][0] == pytest.approx(300, abs=0.01)
+    app.factor.set("原形")
+    app.vectors.set(False)
+    app.compare.set(False)
+    app.remove_point()
+    app.remove_point()
+    app.slider.set(0)
+    root.update()

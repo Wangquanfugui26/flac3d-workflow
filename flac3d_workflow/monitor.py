@@ -8,7 +8,14 @@ import numpy as np
 
 from .core.grid import preview
 
-METRICS = {"总位移 (mm)": 0, "竖向位移 (mm)": 3, "剪应变增量": 1}
+METRICS = {
+    "总位移 (mm)": 0,
+    "竖向位移 (mm)": 3,
+    "剪应变增量": 1,
+    "竖向应力 (MPa)": 4,
+    "水平位移 (mm)": 5,
+}
+COLORS = ("#016c9d", "#d67424", "#01937a", "#8250a2", "#a82b58", "#447635")
 
 
 def locate(quads, x, z):
@@ -21,6 +28,10 @@ def locate(quads, x, z):
 
 
 class Monitor:
+    @staticmethod
+    def metric_names(motion):
+        return list(METRICS) if motion else list(METRICS)[:3]
+
     def setup_plot(self, right, bottom):
         self.split = right
         self.bottom = bottom
@@ -29,11 +40,13 @@ class Monitor:
         self.chart = ttk.Frame(bottom)
         line = ttk.Frame(self.chart)
         line.pack(fill="x")
-        self.point = ttk.Combobox(line, width=26, state="readonly")
+        self.point = ttk.Combobox(line, width=21, state="readonly")
         self.point.pack(side="left", padx=6)
-        self.metric = ttk.Combobox(line, width=15, state="readonly", values=list(METRICS))
+        self.metric = ttk.Combobox(line, width=14, state="readonly", values=list(METRICS))
         self.metric.current(0)
         self.metric.pack(side="left")
+        self.compare = tk.BooleanVar(value=False)
+        ttk.Checkbutton(line, text="对比", variable=self.compare, command=self.draw).pack(side="left")
         for obj in (self.point, self.metric):
             obj.bind("<<ComboboxSelected>>", lambda _: self.draw())
         for title, action in [
@@ -41,11 +54,13 @@ class Monitor:
             ("导出 CSV", self.export_history),
             ("移除", self.remove_point),
         ]:
-            ttk.Button(line, text=title, width=9, command=action).pack(side="right", padx=2)
+            ttk.Button(line, text=title, width=7, command=action).pack(side="right", padx=2)
         self.plot = tk.Canvas(self.chart, bg="white", highlightthickness=0, height=128)
         self.plot.pack(fill="both", expand=True)
         self.plot.bind("<Configure>", lambda e: self.graph())
         self.plot.bind("<Motion>", self.cursor_value)
+        self.plot.bind("<Button-1>", self.seek)
+        self.plot.bind("<Leave>", lambda _: self.cursor_value())
 
     def toggle_points(self):
         self.picking = not self.picking
@@ -85,15 +100,18 @@ class Monitor:
 
     def press(self, e):
         self.drag = e.x, e.y
+        self.dragging = False
         if self.busy or not self.picking or self.angle is not None or not self.param:
             return
         x, z = (e.x - self.ox) / self.scale, (self.oy - e.y) / self.scale
         quads = self.data["xy"] if self.data else preview(self.param)
-        idx = locate(quads, x, z)
+        idx = locate(self.display_xy if self.mode else quads, x, z)
         if idx is None:
             self.status.configure(text="该位置没有实体单元，请点击岩土区域")
             return
-        center = quads[idx].mean(axis=0).tolist()
+        self.add_point(quads[idx].mean(axis=0).tolist())
+
+    def add_point(self, center):
         if center not in self.probes:
             self.probes.append(center)
             self.sync_points()
@@ -104,11 +122,22 @@ class Monitor:
     def markers(self):
         c = self.canvas
         for i, (x, z) in enumerate(self.probes):
+            if self.mode:
+                index = locate(self.data["xy"], x, z)
+                if index is None:
+                    continue
+                x, z = self.display_xy[index].mean(axis=0)
             a, b = x * self.scale + self.ox, self.oy - z * self.scale
-            fill = "#ffbc33" if i == self.point.current() else "white"
+            fill = (
+                COLORS[i % len(COLORS)]
+                if self.compare.get()
+                else "#ffbc33"
+                if i == self.point.current()
+                else "white"
+            )
             c.create_oval(a - 5, b - 5, a + 5, b + 5, fill=fill, outline="#1d2934", width=2)
             c.create_rectangle(a + 6, b - 18, a + 38, b, fill="#192b39", outline="")
-            c.create_text(a + 22, b - 9, text=f"M{i + 1}", fill=fill)
+            c.create_text(a + 22, b - 9, text=f"M{i + 1}", fill="white" if self.compare.get() else fill)
 
     def series(self):
         i = self.point.current()
@@ -117,21 +146,49 @@ class Monitor:
             if idx is not None:
                 return self.data["values"][:, idx]
 
+    def histories(self, all_points=None):
+        if not self.data:
+            return []
+        multiple = self.compare.get() if all_points is None else all_points
+        result = []
+        for i, point in enumerate(self.probes):
+            if not multiple and i != self.point.current():
+                continue
+            idx = locate(self.data["xy"], *point)
+            if idx is None:
+                continue
+            v = self.data["values"][:, idx]
+            if self.motion:
+                nodes = self.data["nodes"][idx]
+                horizontal = self.motion["disp"][:-1, nodes, 0].mean(axis=1) * 1000
+                v = np.column_stack((v, self.data["stress"][:-1, idx], horizontal))
+            result.append((i, idx, v))
+        return result
+
     def export_history(self):
-        values = self.series()
-        if values is None:
+        records = self.histories()
+        if not records:
             self.status.configure(text="请先完成计算并选择有效测点")
             return
         name = filedialog.asksaveasfilename(
-            defaultextension=".csv", initialfile=f"M{self.point.current() + 1}.csv"
+            defaultextension=".csv",
+            initialfile="监测对比.csv" if self.compare.get() else f"M{self.point.current() + 1}.csv",
         )
         if name:
             try:
                 with open(name, "w", newline="", encoding="utf-8-sig") as out:
                     writer = csv.writer(out)
-                    writer.writerow(["step", "x_m", "z_m", "disp_mm", "disp_z_mm", "shear_increment"])
-                    for t, v in zip(self.data["steps"], values):
-                        writer.writerow([t, *self.probes[self.point.current()], v[0], v[3], v[1]])
+                    cols = ["step", "x_m", "z_m", "disp_mm", "disp_z_mm", "shear_increment"]
+                    if self.motion:
+                        cols += ["stress_zz_MPa", "disp_x_mm", "zone_id"]
+                    writer.writerow(cols + ["point"])
+                    for i, idx, values in records:
+                        for t, v in zip(self.data["steps"], values):
+                            row = [t, *self.data["xy"][idx].mean(axis=0), v[0], v[3], v[1]]
+                            if self.motion:
+                                row += [v[4], v[5], self.data["ids"][idx]]
+                            writer.writerow(row + [f"M{i + 1}"])
+                self.status.configure(text=f"已导出 {len(records)} 个测点，每点 31 帧")
             except OSError as exc:
                 self.status.configure(text=str(exc))
 
@@ -141,13 +198,13 @@ class Monitor:
         c = self.plot
         c.delete("all")
         w, h = c.winfo_width(), c.winfo_height()
-        values = self.series()
+        records = self.histories()
         self.trace = None
-        if values is None:
+        if not records:
             c.create_text(
                 w / 2,
                 h / 2,
-                text="计算后单击中剖面，可回看测点曲线"
+                text="单击中剖面添加测点，计算完成后可回看曲线"
                 if not self.probes
                 else "该位置暂无数据，请检查测点位置或完成计算",
                 fill="#546881",
@@ -155,32 +212,53 @@ class Monitor:
             return
         if h < 60:
             return
-        v = values[:, METRICS[self.metric.get()]]
-        lo, hi = v.min(), v.max()
+        k = METRICS[self.metric.get()]
+        series = {i: v[:, k] for i, _, v in records}
+        lo = min(v.min() for v in series.values())
+        hi = max(v.max() for v in series.values())
         if hi == lo:
             lo, hi = lo - 1, hi + 1
-        left, right = 96, w - 116
+        left, right = 86, w - 130
         steps = self.data["steps"]
         x = left + steps / steps[-1] * (right - left)
-        y = 12 + (hi - v) / (hi - lo) * (h - 38)
-        self.trace = x, y, v
         for t in np.linspace(0, 1, 3):
             a = 12 + t * (h - 38)
             c.create_text(left - 7, a, anchor="e", text=f"{hi - (hi - lo) * t:.5g}")
             c.create_line(left, a, right, a, fill="#dbe3ea")
-        for j in range(0, len(v), 5):
+        for j in range(0, len(x), 5):
             c.create_text(x[j], h - 13, text=str(steps[j]))
         c.create_text(right + 25, h - 13, text="计算步", anchor="w")
-        c.create_line(np.stack((x, y), axis=-1).ravel().tolist(), fill="#006ba0", width=2)
+        selected = self.point.current()
+        self.trace_values = series
+        for i, v in sorted(series.items(), key=lambda pair: pair[0] == selected):
+            y = 12 + (hi - v) / (hi - lo) * (h - 38)
+            color = COLORS[i % len(COLORS)]
+            c.create_line(
+                np.stack((x, y), axis=-1).ravel().tolist(),
+                fill=color,
+                width=2 if i == selected else 1.5,
+            )
+            if i == selected or self.trace is None:
+                self.trace = x, y, v, i
         c.create_text(
-            right + 8, 14, anchor="w", text="开挖回放" if self.kind == "road" else "固定折减回放"
+            right + 15, 12, anchor="w", text="开挖回放" if self.kind == "road" else "固定折减回放"
         )
         self.cursor_value()
+
+    def seek(self, event):
+        if not self.trace or self.busy:
+            return
+        j = int(np.argmin(abs(self.trace[0] - event.x)))
+        self.stop()
+        if self.mode != 2:
+            self.show(2)
+        self.slider.set(j)
+        self.draw()
 
     def cursor_value(self, event=None):
         if not getattr(self, "trace", None):
             return
-        x, y, v = self.trace
+        x, y, v, i = self.trace
         j = int(np.argmin(abs(x - event.x))) if event else self.slider.get() if self.mode == 2 else -1
         c = self.plot
         c.delete("cursor")
@@ -188,11 +266,16 @@ class Monitor:
         c.create_oval(
             x[j] - 4, y[j] - 4, x[j] + 4, y[j] + 4, fill="#d87012", outline="white", tags="cursor"
         )
-        c.create_text(
-            x[-1] + 8,
-            46,
-            anchor="w",
-            text=f"步 {self.data['steps'][j]}\n{v[j]:.6g}",
-            fill="#ad4900",
-            tags="cursor",
-        )
+        c.create_text(x[-1] + 15, 30, anchor="w", text=f"步 {self.data['steps'][j]}", tags="cursor")
+        available = max(1, (c.winfo_height() - 58) // 16)
+        order = [i] + [n for n in self.trace_values if n != i]
+        for line, number in enumerate(order[:available]):
+            val = self.trace_values[number][j]
+            c.create_text(
+                x[-1] + 15,
+                48 + 16 * line,
+                anchor="w",
+                text=f"M{number + 1}   {val:.5g}",
+                fill=COLORS[number % len(COLORS)],
+                tags="cursor",
+            )

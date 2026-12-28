@@ -1,6 +1,8 @@
 """Desktop rendering and field scales. All coordinates are local model metres."""
 
+import json
 import math
+from .motion import displaced, projected, STATE
 import re
 import tkinter as tk
 from tkinter import colorchooser, ttk
@@ -19,7 +21,8 @@ VIEWS = {
     "俯视 +Z": (0, 90),
     "仰视 −Z": (0, -90),
 }
-LAYERS = ("总位移", "剪应变增量", "塑性状态", "竖向位移")
+LAYERS = ("总位移", "剪应变增量", "塑性状态", "竖向位移", "竖向应力")
+UNITS = ("mm", "", "", "mm", "MPa")
 FLAGS = ("#dce6ed", "#95a5b6", "#008d85", "#efa936", "#993a65")
 RAMPS = {
     "彩虹": ("#0000cd", "#0099ff", "#00ffff", "#00cc66", "#ffff00", "#ff8800", "#df0000"),
@@ -100,6 +103,30 @@ def read_volume(path):
     return vol
 
 
+def field_colors(data, layer, frame, limits, stops, divisions):
+    if layer == 4:
+        series = data["stress"][:-1] if frame >= 0 else data["stress"][-1:]
+    else:
+        series = data["values"][:, :, layer] if frame >= 0 else data["final"][None, :, layer]
+    values = series[frame]
+    if layer == 2:
+        return np.array(FLAGS)[values.astype(int)], None
+    limit = float(np.abs(series).max())
+    automatic = (
+        (float(series.min()), float(series.max()))
+        if layer == 4
+        else (-limit if layer == 3 else 0, limit)
+    )
+    lo, hi = limits.get(layer, automatic)
+    ramp = palette(stops, divisions)
+    indices = (
+        ((values.astype(float).clip(lo, hi) - lo) / max(hi - lo, 1e-30) * len(ramp))
+        .clip(0, len(ramp) - 1)
+        .astype(int)
+    )
+    return np.array(ramp)[indices], (ramp, lo, hi)
+
+
 class ViewTools:
     def setup_view(self, strip):
         self.colors = THEMES["深色"]
@@ -108,6 +135,29 @@ class ViewTools:
         self.custom = RAMPS["彩虹"]
         self.divisions = 12
         self.limits = {}
+        self.pref_path = self.base / "appearance.json"
+        if self.pref_path.is_file():
+            try:
+                cfg = json.loads(self.pref_path.read_text(encoding="utf-8"))
+                colors, custom = cfg["colors"], cfg["custom"]
+                if (
+                    len(colors) == 3
+                    and 2 <= len(custom) <= 24
+                    and all(re.fullmatch("#[0-9a-fA-F]{6}", c) for c in [*colors, *custom])
+                    and cfg["pattern"] in DASH
+                    and cfg["ramp"] in [*RAMPS, "自定义"]
+                    and cfg["divisions"] in (6, 8, 10, 12, 16, 20, 32, 64, 128)
+                    and type(cfg["grid"]) is bool
+                ):
+                    self.colors, self.custom = tuple(colors), tuple(custom)
+                    self.pattern, self.ramp, self.divisions = (
+                        cfg["pattern"],
+                        cfg["ramp"],
+                        int(cfg["divisions"]),
+                    )
+                    self.grid.set(cfg["grid"])
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
         self.view = tk.StringVar(value="中剖面")
         self.angle = self.volume = self.solid = None
         self.last_faces = None
@@ -149,6 +199,7 @@ class ViewTools:
         if key != "中剖面" and self.mode and self.volume is None:
             self.status.configure(text="旧记录缺少三维外表面，请重新计算")
             key = "中剖面"
+        self.pin = None
         self.view.set(key)
         self.angle = VIEWS[key]
         self.fit()
@@ -213,14 +264,14 @@ class ViewTools:
                 entry.delete(0, "end")
                 entry.insert(0, val)
 
-        field = combo(9, "范围所属变量", [LAYERS[i] for i in (0, 1, 3)], LAYERS[layer])
+        field = combo(9, "范围所属变量", [LAYERS[i] for i in (0, 1, 3, 4)], LAYERS[layer])
         field.bind("<<ComboboxSelected>>", bounds)
         caption(10, "最小 / 最大")
         low, high = ttk.Entry(body, width=10), ttk.Entry(body, width=10)
         low.grid(row=10, column=1)
         high.grid(row=10, column=2)
         bounds()
-        msg = ttk.Label(body, text="上下限同时留空为自动范围。位移单位 mm。")
+        msg = ttk.Label(body, text="上下限同时留空为自动范围。位移 mm，应力 MPa。")
         msg.grid(row=11, column=0, columnspan=3, pady=8)
 
         def apply(close=False):
@@ -246,7 +297,11 @@ class ViewTools:
                 self.pattern = lines.get()
             self.ramp, self.custom, self.divisions = style.get(), tuple(vals), int(steps.get())
             self.draw()
-            msg.configure(text="已应用")
+            try:
+                self.save_preferences()
+                msg.configure(text="已应用")
+            except OSError:
+                msg.configure(text="已应用，未能写入本地偏好")
             if close:
                 box.destroy()
 
@@ -255,26 +310,31 @@ class ViewTools:
         ):
             ttk.Button(body, text=name, command=cmd).grid(row=12, column=i, sticky="ew")
 
-    def field_scale(self, data):
-        layer = self.layer
-        series = data["values"] if self.mode == 2 else data["final"][None]
-        values = series[self.slider.get() if self.mode == 2 else 0, :, layer]
-        if layer == 2:
-            return np.array(FLAGS)[values.astype(int)], None
-        limit = float(np.abs(series[:, :, layer]).max())
-        lo, hi = self.limits.get(layer, (-limit if layer == 3 else 0, limit))
-        ramp = palette(RAMPS.get(self.ramp, self.custom), self.divisions)
-        indices = (
-            ((values.astype(float).clip(lo, hi) - lo) / max(hi - lo, 1e-30) * len(ramp))
-            .clip(0, len(ramp) - 1)
-            .astype(int)
+    def save_preferences(self):
+        self.base.mkdir(parents=True, exist_ok=True)
+        self.pref_path.write_text(
+            json.dumps(
+                dict(
+                    colors=self.colors,
+                    custom=self.custom,
+                    pattern=self.pattern,
+                    ramp=self.ramp,
+                    divisions=self.divisions,
+                    grid=self.grid.get(),
+                )
+            ),
+            encoding="utf-8",
         )
-        return np.array(ramp)[indices], (ramp, lo, hi)
+
+    def field_scale(self, data):
+        return field_colors(
+            data, self.layer, self.frame, self.limits, RAMPS.get(self.ramp, self.custom), self.divisions
+        )
 
     def legend(self, w, h, key):
         c = self.canvas
         if key is None:
-            for i, name in enumerate(("弹性", "曾屈服", "剪切", "拉伸", "剪拉")):
+            for i, name in enumerate(STATE):
                 x = w / 2 - 192 + i * 81
                 c.create_rectangle(x, h - 44, x + 14, h - 30, fill=FLAGS[i], outline="#6f818b")
                 c.create_text(x + 20, h - 37, text=name, fill=self.ink, anchor="w")
@@ -282,10 +342,11 @@ class ViewTools:
         ramp, lo, hi = key
         x = w - 110
         bottom = h - 82
-        length = bottom - 72
-        unit = " (mm)" if self.layer in (0, 3) else ""
+        top = 157 if self.angle is not None and h >= 410 else 72
+        length = bottom - top
+        unit = f" ({UNITS[self.layer]})" if UNITS[self.layer] else ""
         c.create_text(
-            x - 3, 49, text=LAYERS[self.layer] + unit, anchor="w", fill=self.ink, font=(FONT, -12)
+            x - 3, top - 23, text=LAYERS[self.layer] + unit, anchor="w", fill=self.ink, font=(FONT, -12)
         )
         if lo == hi:
             ramp = ramp[:1]
@@ -314,13 +375,14 @@ class ViewTools:
         faces = self.volume["faces"] if self.mode else self.solid
         basis = rotate(self.angle)
         xyz = faces.reshape(-1, 3)
-        pts = (faces - (xyz.min(0) + xyz.max(0)) / 2) @ basis.T
-        span = np.ptp(pts.reshape(-1, 3), axis=0)
+        base = (xyz.min(0) + xyz.max(0)) / 2
+        moved = (
+            displaced(self.volume, self.motion, self.frame, self.magnification) if self.mode else faces
+        )
+        pts, normal, ids = projected(moved - base, basis)
+        span = np.ptp(xyz @ basis.T, axis=0)
         rw = w - (115 if self.mode else 0)
         s = self.scale = min((rw - 95) / max(span[0], 0.01), (h - 138) / max(span[1], 0.01)) * self.zoom
-        normal = np.cross(pts[:, 1] - pts[:, 0], pts[:, 2] - pts[:, 0])
-        ids = np.flatnonzero(normal[:, 2] > 1e-9)
-        ids = ids[np.argsort(pts[ids, :, 2].mean(axis=1))]
         xy = pts[ids, :, :2] * [s, -s] + [rw / 2 + self.pan[0], h / 2 + self.pan[1]]
         if colors is None:
             n = normal[ids]
@@ -333,6 +395,7 @@ class ViewTools:
             self.ridges = ridges(faces)
             self.last_faces = faces
         self.paint(xy, fills, ids)
+        self.view_cube(w, h, basis)
         c = self.canvas
         for (dx, dy, _), k, col in zip(basis.T, "XYZ", ("#e46244", "#20a166", "#3890ea")):
             if dx * dx + dy * dy < 0.01:
@@ -343,9 +406,45 @@ class ViewTools:
     def paint(self, polys, colors, ids=None):
         edge = self.mesh.get()
         for i, (poly, color) in enumerate(zip(polys.reshape(-1, 8).tolist(), colors)):
-            self.canvas.create_polygon(poly, fill=color, outline="#425769" if edge else color)
+            item = self.canvas.create_polygon(poly, fill=color, outline="#425769" if edge else color)
+            if self.mode:
+                idx = int(ids[i]) if ids is not None else i
+                self.hits[item] = idx
+                if self.pin == idx:
+                    self.pin_item = item
             if ids is not None and not edge:
                 for j in self.ridges.get(ids[i], ()):
                     self.canvas.create_line(
                         poly[2 * j - 2], poly[2 * j - 1], poly[2 * j], poly[2 * j + 1], fill="#354c61"
                     )
+
+    def view_cube(self, w, h, basis):
+        """Direct orthographic presets on a miniature of the current camera."""
+        c = self.canvas
+        center = np.array([w - 64 if h >= 410 else 59, 75])
+        views = (("左视 −X", "右视 +X"), ("正视 −Y", "背视 +Y"), ("仰视 −Z", "俯视 +Z"))
+        for axis, row in enumerate(views):
+            depth = basis[2, axis]
+            if abs(depth) < 0.005:
+                continue
+            face = np.eye(3)[axis] * (1 if depth > 0 else -1)
+            i, j = np.delete(np.eye(3), axis, axis=0)
+            corners = np.array([face - i - j, face + i - j, face + i + j, face - i + j])
+            xy = (corners @ basis[:2].T) * [22, -22] + center
+            view = row[int(depth > 0)]
+            color = ("#5983a3", "#305c80", "#a7c5d8")[axis]
+            item = c.create_polygon(
+                xy.ravel().tolist(), fill=color, outline="#f6fbff", activefill="#0d8eb3", width=1
+            )
+            self.cube_hits[item] = view
+            if abs(depth) > 0.30:
+                label = c.create_text(
+                    *xy.mean(axis=0),
+                    text=view[0],
+                    fill="#132c42" if axis == 2 else "white",
+                    font=(FONT, -12, "bold"),
+                )
+                self.cube_hits[label] = view
+        if np.max(abs(basis[2])) > 0.999:
+            home = c.create_text(*center + [0, 34], text="轴测", fill=self.ink, font=(FONT, -11))
+            self.cube_hits[home] = "轴测"
