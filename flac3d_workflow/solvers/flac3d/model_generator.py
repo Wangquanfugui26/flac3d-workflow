@@ -4,12 +4,14 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 from ...core.grid import columns, mesh_size
 from ...core.slope import SlopeSpec
-from .fish_script import FishScript, FishBuilder, fish_set_param
+from .strata import commands as layer_commands, fit_code
+from .fish_script import FishScript, FishBuilder
 
 
 @dataclass
 class ModelParams:
     """Base parameter container for FLAC3D models."""
+
     params: dict[str, Any] = field(default_factory=dict)
 
     def get(self, key: str, default: Any = None) -> Any:
@@ -26,9 +28,9 @@ class ModelParams:
         return self
 
 
-def stepped_mesh(spec):
+def stepped_mesh(spec, plan=None):
     """Map continuous brick columns to each segment with shared corner nodes."""
-    nx, ny, nz = mesh_size(spec)
+    nx, ny, nz = mesh_size(spec, plan)
     lines = [
         f"zone create brick size {nx} {ny} {nz} point 1 ({nx},0,0) point 2 (0,{spec.depth},0) point 3 (0,0,{nz})",
         "fish define shape_mesh",
@@ -42,11 +44,14 @@ def stepped_mesh(spec):
     for ((x, z), (u, v)), n in zip(zip(points, points[1:]), columns(spec)):
         n *= spec.mesh_scale
         t = f"math.max(0.0,math.min(1.0,(i-{start}.0)/{n}.0))"
-        lines.extend([f"        xx = xx + {u-x}*{t}", f"        top = top + {v-z}*{t}"])
+        lines.extend([f"        xx = xx + {u - x}*{t}", f"        top = top + {v - z}*{t}"])
         start += n
-    lines.extend(["        gp.pos.x(g) = xx",
-                  f"        gp.pos.z(g) = gp.pos.z(g)/{nz}.0*({points[0][1]}+top)",
-                  "    endloop", "end", "[shape_mesh]"])
+    lines.append("        gp.pos.x(g) = xx")
+    if plan and plan.fitted:
+        lines.extend(fit_code(plan, points[0][1]))
+    else:
+        lines.append(f"        gp.pos.z(g) = gp.pos.z(g)/{nz}.0*({points[0][1]}+top)")
+    lines.extend(["    endloop", "end", "[shape_mesh]"])
     return "\n".join(lines) + "\n"
 
 
@@ -71,10 +76,10 @@ class ModelGenerator:
     def params(self) -> ModelParams:
         return self._params
 
-    def generate(self) -> Optional[FishScript]:
+    def generate(self, plan=None) -> Optional[FishScript]:
         """Generate FLAC3D FISH script based on template and parameters."""
         if self.template == "slope":
-            self._script = self._generate_slope()
+            self._script = self._generate_slope(plan)
         elif self.template == "tunnel":
             self._script = self._generate_tunnel()
         elif self.template == "foundation_pit":
@@ -83,7 +88,7 @@ class ModelGenerator:
             self._script = self._generate_triaxial()
         return self._script
 
-    def _generate_slope(self) -> FishScript:
+    def _generate_slope(self, plan=None) -> FishScript:
         """Create a uniformly refinable teaching mesh for FLAC3D 7."""
         spec = SlopeSpec.from_mapping(self._params.params)
         p = asdict(spec)
@@ -94,37 +99,42 @@ class ModelGenerator:
         if spec.terrain or spec.top_inclusive:
             crest = max(spec.profile[1:-1], key=lambda pt: pt[1])[0]
         if spec.platforms or spec.terrain:
-            mesh = stepped_mesh(spec)
+            mesh = stepped_mesh(spec, plan)
         else:
-            mesh = f"""zone create brick size {12*scale} {2*scale} {8*scale} point 1 (12,0,0) point 2 (0,{d},0) point 3 (0,0,8)
+            mesh = f"""zone create brick size {12 * scale} {2 * scale} {8 * scale} point 1 (12,0,0) point 2 (0,{d},0) point 3 (0,0,8)
 fish define shape_mesh
     loop foreach local g gp.list
         local i = gp.pos.x(g)
         local f = math.max(0.0,math.min(1.0,(i-2.0)/8.0))
-        gp.pos.x(g) = (i-8.0*f)*{bench/2}+f*{run}
-        gp.pos.z(g) = gp.pos.z(g)/8.0*({h/2}+f*{h})
+        gp.pos.x(g) = (i-8.0*f)*{bench / 2}+f*{run}
+        gp.pos.z(g) = gp.pos.z(g)/8.0*({h / 2}+f*{h})
     endloop
 end
 [shape_mesh]
 """
+        assignment = (
+            layer_commands(plan)
+            if plan
+            else f"""zone cmodel assign mohr-coulomb
+zone property young {p["young"]} poisson {p["poisson"]} cohesion {p["cohesion"]} friction {p["friction"]} dilation {p["dilation"]} tension {p["tensile"]}
+zone initialize density {p["density"]}"""
+        )
         commands = f"""; Slope Stability Model - geometry and gravity loading only
 model new
 model large-strain off
 {mesh}[io.out('zones=' + string(zone.num))]
-[io.out('crest=' + string(gp.pos(gp.near(vector({crest},{d/2},{1.5*h})))))]
-zone cmodel assign mohr-coulomb
-zone property young {p['young']} poisson {p['poisson']} cohesion {p['cohesion']} friction {p['friction']} dilation {p['dilation']} tension {p['tensile']}
-zone initialize density {p['density']}
+[io.out('crest=' + string(gp.pos(gp.near(vector({crest},{d / 2},{1.5 * h})))))]
+{assignment}
 zone gridpoint fix velocity-x range position-x 0
 zone gridpoint fix velocity-x range position-x {w}
 zone gridpoint fix velocity-y range position-y 0
 zone gridpoint fix velocity-y range position-y {d}
 zone gridpoint fix velocity range position-z 0
 model gravity 9.81
-zone history displacement-z position ({crest},{d/2},{1.5*h})
-model solve ratio-average {p['converge_ratio']} cycles {p['max_steps']}
+zone history displacement-z position ({crest},{d / 2},{1.5 * h})
+model solve ratio-average {p["converge_ratio"]} cycles {p["max_steps"]}
 [io.out('stop_cycle=' + string(global.step))]
-[io.out('crest_z_m=' + string(gp.disp.z(gp.near(vector({crest},{d/2},{1.5*h})))))]
+[io.out('crest_z_m=' + string(gp.disp.z(gp.near(vector({crest},{d / 2},{1.5 * h})))))]
 history export 1 file 'crest.his' truncate
 model save 'slope'
 program quit"""
@@ -180,7 +190,7 @@ program quit"""
         builder.add_command("")
 
         builder.add_command("solve")
-        builder.add_footer("; Generated by flac3d-workflow v0.8.1")
+        builder.add_footer("; Generated by flac3d-workflow v0.9.0")
         return builder.build()
 
     def _generate_foundation_pit(self) -> FishScript:
@@ -214,13 +224,12 @@ program quit"""
         builder.add_command("")
 
         builder.add_command("; Retaining wall")
-        wall_thickness = self._params.get("wall_thickness", 0.5)
         builder.add_command(f"struct pile gshape 0.5 0.5 {length} "
                           f"range x 0.5 {length}")
         builder.add_command("")
 
         builder.add_command("solve")
-        builder.add_footer("; Generated by flac3d-workflow v0.8.1")
+        builder.add_footer("; Generated by flac3d-workflow v0.9.0")
         return builder.build()
 
     def _generate_triaxial(self) -> FishScript:
@@ -243,9 +252,9 @@ program quit"""
         builder.add_command("")
 
         builder.add_command("; Axial loading (displacement controlled)")
-        builder.add_command(f"apply velz -0.001 range end 2")
+        builder.add_command("apply velz -0.001 range end 2")
         builder.add_command("")
 
         builder.add_command("solve")
-        builder.add_footer("; Generated by flac3d-workflow v0.8.1")
+        builder.add_footer("; Generated by flac3d-workflow v0.9.0")
         return builder.build()

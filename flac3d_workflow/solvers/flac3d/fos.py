@@ -1,4 +1,5 @@
-"""Native FLAC3D 7 strength reduction for the homogeneous slope template."""
+"""Native FLAC3D 7 strength reduction for homogeneous and layered slopes."""
+
 import json
 import math
 from pathlib import Path
@@ -8,6 +9,7 @@ from ...core.slope import SlopeSpec
 from .model_generator import ModelGenerator, mesh_size
 from .runner import FLAC3DRunner, SolverConfig
 from .summary import read_metrics
+from .strata import audit
 
 
 def reduction_script(ratio, resolution):
@@ -45,7 +47,7 @@ def parse_bounds(log, resolution):
     return fos, low, high
 
 
-def run_fos(params, output_dir, executable, resolution=0.01, timeout=600):
+def run_fos(params, output_dir, executable, resolution=0.01, timeout=600, *, plan=None):
     """Run gravity first. Never reduce a failed case or reuse an old save."""
     if not isinstance(params, dict) or not params or not all(isinstance(k, str) for k in params):
         raise ValueError("Provide a nonempty slope configuration")
@@ -54,7 +56,7 @@ def run_fos(params, output_dir, executable, resolution=0.01, timeout=600):
     if type(timeout) is not int or timeout <= 0:
         raise ValueError("Timeout must be a positive integer")
     spec = SlopeSpec.from_mapping(params)
-    model = ModelGenerator(template="slope").set_params(**params).generate()
+    model = ModelGenerator(template="slope").set_params(**params).generate(plan)
     root = Path(output_dir).resolve()
     root.mkdir(parents=True, exist_ok=False)
     gravity = root / "gravity"
@@ -65,7 +67,8 @@ def run_fos(params, output_dir, executable, resolution=0.01, timeout=600):
     if base.status != "converged" or not (gravity / "slope.sav").is_file():
         raise RuntimeError(f"Gravity stage: {base.status}. Reduction skipped. {base.error_message}")
     ratio = spec.converge_ratio
-    zones = math.prod(mesh_size(spec))
+    zones = math.prod(mesh_size(spec, plan))
+    audit(base.log_content, plan, zones)
     if read_metrics(base.log_content).get("zones") != zones or not 0 <= base.ratio <= ratio:
         raise ValueError("Unexpected gravity mesh or force ratio")
     script = root / "reduction.dat"
@@ -80,10 +83,22 @@ def run_fos(params, output_dir, executable, resolution=0.01, timeout=600):
         if not save.is_file() or not save.stat().st_size:
             raise ValueError(f"Missing or empty {save.name}")
     fos, low, high = parse_bounds(result.log_content, resolution)
-    report = dict(factor_of_safety=fos, stable=low, unstable=high,
-                  resolution=resolution, zones=zones, gravity_ratio=base.ratio,
-                  inputs=params, method="FLAC3D 7 model factor-of-safety",
-                  scope="Teaching model only. No engineering safety assessment.")
-    (root / "fos.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n",
-                                   encoding="utf8")
+    report = dict(
+        factor_of_safety=fos,
+        stable=low,
+        unstable=high,
+        resolution=resolution,
+        zones=zones,
+        gravity_ratio=base.ratio,
+        inputs=params,
+        method="FLAC3D 7 model factor-of-safety",
+        scope="Teaching model only. No engineering safety assessment.",
+    )
+    if plan:
+        from dataclasses import asdict
+
+        report["strata_si"] = asdict(plan)
+    (root / "fos.json").write_text(
+        json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf8"
+    )
     return report

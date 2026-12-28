@@ -63,6 +63,7 @@ class Monitor:
         self.plot.bind("<Leave>", lambda _: self.cursor_value())
 
     def toggle_points(self):
+        self.draw_line = self.line_drag = None
         self.picking = not self.picking
         self.mark(self.probe_btn, self.picking)
         if self.picking:
@@ -101,10 +102,11 @@ class Monitor:
     def press(self, e):
         self.drag = e.x, e.y
         self.dragging = False
+        self.geology_press(e)
         if self.busy or not self.picking or self.angle is not None or not self.param:
             return
         x, z = (e.x - self.ox) / self.scale, (self.oy - e.y) / self.scale
-        quads = self.data["xy"] if self.data else preview(self.param)
+        quads = self.data["xy"] if self.data else preview(self.param, self.plan)
         idx = locate(self.display_xy if self.mode else quads, x, z)
         if idx is None:
             self.status.configure(text="该位置没有实体单元，请点击岩土区域")

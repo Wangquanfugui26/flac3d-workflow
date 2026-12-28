@@ -199,6 +199,7 @@ class ViewTools:
         if key != "中剖面" and self.mode and self.volume is None:
             self.status.configure(text="旧记录缺少三维外表面，请重新计算")
             key = "中剖面"
+        self.draw_line = self.line_drag = None
         self.pin = None
         self.view.set(key)
         self.angle = VIEWS[key]
@@ -371,7 +372,9 @@ class ViewTools:
 
     def render_solid(self, p, w, h, colors):
         if not self.mode and self.solid is None:
-            self.solid = extrude(preview(p), 2 if isinstance(p, dict) else p.depth)
+            polys = preview(p, self.plan)
+            self.solid, owners = extrude(polys, 2 if isinstance(p, dict) else p.depth, owners=True)
+            self.face_layers = self.plan.cells(polys)[owners] if self.plan else None
         faces = self.volume["faces"] if self.mode else self.solid
         basis = rotate(self.angle)
         xyz = faces.reshape(-1, 3)
@@ -387,8 +390,16 @@ class ViewTools:
         if colors is None:
             n = normal[ids]
             light = (n / np.linalg.norm(n, axis=1)[:, None]) @ [-0.32, 0.56, 0.76]
-            shades = [hex_color(rgb(self.colors[1]) * (0.68 + 0.48 * t / 32)) for t in range(-32, 33)]
-            fills = [shades[32 + round(t * 32)] for t in light]
+            palette = [l.color for l in self.plan.layers] if self.plan else [self.colors[1]]
+            shades = np.array(
+                [
+                    [hex_color(rgb(color) * (0.68 + 0.48 * t / 32)) for t in range(-32, 33)]
+                    for color in palette
+                ]
+            )
+            fills = shades[
+                self.face_layers[ids] if self.plan else 0, 32 + np.rint(light * 32).astype(int)
+            ]
         else:
             fills = colors[ids]
         if self.last_faces is not faces:

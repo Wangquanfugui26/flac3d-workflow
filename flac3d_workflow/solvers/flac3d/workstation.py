@@ -1,4 +1,4 @@
-"""Native jobs for the two desktop examples. Never execute user-supplied commands."""
+"""Native jobs for slopes and excavations. Never execute user-supplied commands."""
 
 from dataclasses import asdict
 import json
@@ -11,6 +11,8 @@ import numpy as np
 
 from ...core.grid import roadway_grid
 from ...cases import prepare
+from ...core.strata import plan_for
+from .strata import audit, commands, rock
 from ...fields import FACES, surfaces
 from .fields import EXPORT, export_case, parse_records
 from .fos import run_fos
@@ -64,38 +66,21 @@ end
 """
 
 
-def rock(p):
-    law = p["law"]
-    if law == "弹性":
-        return "elastic", ""
-    if law == "Drucker-Prager":
-        phi = math.radians(p["friction"])
-        psi = math.radians(p["dilation"])
-
-        def outer(a):
-            return 2 * math.sqrt(3) / (3 - math.sin(a))
-
-        k = outer(phi) * p["cohesion"] * math.cos(phi)
-        return (
-            "drucker-prager",
-            f" cohesion-drucker {k} friction-drucker {outer(phi) * math.sin(phi)} dilation-drucker {outer(psi) * math.sin(psi)} tension {p['tensile']}",
-        )
-    return (
-        "mohr-coulomb",
-        f" cohesion {p['cohesion']} friction {p['friction']} dilation {p['dilation']} tension {p['tensile']}",
-    )
-
-
-def initial(p):
+def initial(p, plan=None):
     nx, nz, ix, iz = roadway_grid(p)
     model, props = rock(p)
+    assignment = (
+        commands(plan)
+        if plan
+        else f"""zone cmodel assign {model}
+zone property young {p["young"]} poisson {p["poisson"]}{props}
+zone initialize density {p["density"]}"""
+    )
     return f"""model new
 model large-strain off
 zone create brick size {2 * nx} 2 {2 * nz} point 1 ({2 * nx},0,0) point 2 (0,2,0) point 3 (0,0,{2 * nz})
 zone group 'opening' range position-x {nx - ix} {nx + ix} position-z {nz - iz} {nz + iz}
-{opening(p)}zone cmodel assign {model}
-zone property young {p["young"]} poisson {p["poisson"]}{props}
-zone initialize density {p["density"]}
+{opening(p)}{assignment}
 zone gridpoint fix velocity-x range position-x 0
 zone gridpoint fix velocity-x range position-x 40
 zone gridpoint fix velocity-y range position-y 0
@@ -225,6 +210,7 @@ def frames(log, expected, mid, road, volume=None):
 
 def run(kind, raw, root, executable, progress):
     p = prepare(kind, raw)
+    plan = plan_for(p, raw)
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=False)
     (root / "inputs.json").write_text(
@@ -236,12 +222,13 @@ def run(kind, raw, root, executable, progress):
     sampling = DUMP + SAMPLE + (f"model cycle {INTERVAL}\n" + SAMPLE) * (COUNT - 1)
     if road:
         progress("初始地应力平衡")
-        base = execute(runner, root, "initial", initial(p), True)
+        base = execute(runner, root, "initial", initial(p, plan), True)
         if not (root / "intact.sav").is_file():
             raise RuntimeError("缺少开挖前存档")
         h = p["height"] // 2
         nx, nz, ix, iz = roadway_grid(p)
         expected = 8 * (nx * nz - ix * iz)
+        records = audit(base.log_content, plan, 8 * nx * nz)
         start = """model restore 'intact'
 zone gridpoint initialize displacement (0,0,0)
 zone gridpoint initialize velocity (0,0,0)
@@ -277,7 +264,7 @@ zone delete range group 'opening'
     else:
         progress("重力平衡与安全系数搜索 · 通常需要数分钟")
         case = root / "case"
-        stats = run_fos(asdict(p), case, executable, timeout=1200)
+        stats = run_fos(asdict(p), case, executable, timeout=1200, plan=plan)
         expected = stats["zones"]
         progress("提取失稳端三维云图")
         field = export_case(case, root / "fields", executable)
@@ -287,11 +274,17 @@ zone delete range group 'opening'
         stats["factor"] = factor
         phi = math.degrees(math.atan(math.tan(math.radians(p.friction)) / factor))
         shutil.copyfile(case / "gravity/slope.sav", root / "base.sav")
+        reduction = (
+            commands(plan, factor)
+            if plan
+            else f"zone property cohesion {p.cohesion / factor} friction {phi} dilation {min(p.dilation, phi)}"
+        )
         start = f"""model restore 'base'
 zone gridpoint initialize displacement (0,0,0)
-zone property cohesion {p.cohesion / factor} friction {phi} dilation {min(p.dilation, phi)}
+{reduction}
 """
         result = execute(runner, root, "replay", start + sampling + "program quit\n")
+        records = audit(result.log_content, plan, expected, factor)
         xy, values, steps, _ = frames(result.log_content, expected, 2, False, volume)
         bound = execute(
             runner,
@@ -302,6 +295,14 @@ zone property cohesion {p.cohesion / factor} friction {phi} dilation {min(p.dila
         mesh, final, _ = section(bound.log_content, expected, 2, volume)
         if not np.array_equal(mesh, xy):
             raise ValueError("失稳端与回放网格不匹配")
+    if plan:
+        motion = volume["motion"]
+        labels = np.array([records[z] for z in motion["zone_ids"]])
+        actual = labels[motion["section_zones"]]
+        if not np.array_equal(plan.cells(xy), actual):
+            raise ValueError("求解器分区与中剖面不符，请检查分界线及网格")
+        stats["strata_counts"] = {l.name: int(np.sum(labels == i)) for i, l in enumerate(plan.layers)}
+        np.savez_compressed(root / "strata.npz", zones=motion["zone_ids"], labels=labels)
     progress("保存剖面和计算指标")
     np.savez_compressed(root / "motion.npz", xyz=volume["xyz"], **volume["motion"])
     surface = np.asarray(volume["frames"], dtype=np.float32)

@@ -16,7 +16,7 @@ def columns(spec):
     return [max(1, round(n * (0.65, 1, 1.35)[spec.density_level])) for n in base_columns(spec)]
 
 
-def mesh_size(spec):
+def mesh_size(spec, plan=None):
     if spec.terrain:
         nx, nz = sum(columns(spec)), 14
     elif spec.platforms:
@@ -26,6 +26,8 @@ def mesh_size(spec):
         nx, nz = 12, 8
     if spec.terrain or spec.platforms:
         nz = round(nz * (0.7, 1, 1.3)[spec.density_level])
+    if plan and plan.fitted:
+        nz = sum(layer.rows for layer in plan.layers)
     return tuple(n * spec.mesh_scale for n in (nx, 2, nz))
 
 
@@ -47,7 +49,7 @@ def roadway_grid(p):
     return nx, nz, ix, iz
 
 
-def preview(p):
+def preview(p, plan=None):
     """Return a mid-section in model coordinates, excluding the excavation."""
     if isinstance(p, dict):
         nx, nz, ix, iz = roadway_grid(p)
@@ -67,22 +69,29 @@ def preview(p):
         keep = np.ones((2 * nz, 2 * nx), bool)
         keep[nz - iz : nz + iz, nx - ix : nx + ix] = False
     else:
-        nx, _, nz = mesh_size(p)
+        nx, _, nz = mesh_size(p, plan)
         breaks = np.cumsum([0] + columns(p)) * p.mesh_scale
         x, top = [np.interp(np.arange(nx + 1), breaks, v) for v in np.array(p.profile).T]
-        z = np.linspace(0, 1, nz + 1)[:, None] * top
+        z = (
+            plan.vertical_grid(x, top)
+            if plan and plan.fitted
+            else np.linspace(0, 1, nz + 1)[:, None] * top
+        )
         grid = np.stack([np.broadcast_to(x, z.shape), z], axis=-1)
         keep = np.ones((nz, nx), bool)
     return np.stack([grid[:-1, :-1], grid[:-1, 1:], grid[1:, 1:], grid[1:, :-1]], axis=2)[keep]
 
 
-def extrude(xz, depth):
+def extrude(xz, depth, owners=False):
     front = np.insert(xz, 1, 0, axis=2)
     shift = np.array([0, depth, 0])
     edges = {}
-    for quad in front:
+    for i, quad in enumerate(front):
         for j in range(4):
             a, b = quad[j - 1], quad[j]
             if edges.pop((tuple(b), tuple(a)), None) is None:
-                edges[tuple(a), tuple(b)] = [b, a, a + shift, b + shift]
-    return np.concatenate([front, front[:, ::-1] + shift, list(edges.values())])
+                edges[tuple(a), tuple(b)] = (i, [b, a, a + shift, b + shift])
+    sides, quads = zip(*edges.values())
+    faces = np.concatenate([front, front[:, ::-1] + shift, quads])
+    ids = np.arange(len(front))
+    return (faces, np.concatenate([ids, ids, sides])) if owners else faces

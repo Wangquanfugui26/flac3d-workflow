@@ -1,6 +1,8 @@
 # flac3d-workflow
 
-**[岩土工作台 0.8.1 使用指南](docs/desktop.md)** · 安装后运行 `flac3d-desktop`，导入地表剖面或使用台阶式边坡、矩形和圆形巷道示例。每个台阶的高度、坡面角和平台宽度可分别编辑，界面自动计算整体边坡角。支持三维单元查询、节点变形回放、多测点对比和科研出图。用 `python -m pip install ".[video]"` 可选装 MP4 编码依赖。
+**[岩土工作台 0.9.0 使用指南](docs/desktop.md)** · 安装后运行 `flac3d-desktop`，导入地表剖面或使用台阶式边坡、矩形和圆形巷道示例。每个台阶的高度、坡面角和平台宽度可分别编辑，界面自动计算整体边坡角。支持三维单元查询、节点变形回放、多测点对比和科研出图。用 `python -m pip install ".[video]"` 可选装 MP4 编码依赖。
+
+**[分层建模与网格对照](docs/strata.md)** · 绘制或从 DXF 批量导入地层分界线，逐层赋参，复用本地材料库。内置风化分层边坡、倾斜软弱夹层和层状围岩巷道。含可复算的同材料对照和夹层加密试验。
 
 [English guide](README.en.md) · [GitHub](https://github.com/Wangquanfugui26/flac3d-workflow)
 
@@ -73,7 +75,7 @@ Get-Content runs/fos45/fos.json
 - `gravity/solver.log` 保存自重阶段日志，`solver.log` 保存折减日志。超时按每个阶段单独计算。
 - `sr-Init.sav`、`sr-Stable.sav` 和 `sr-Unstable.sav` 可分别用于复查初始、稳定和失稳状态。
 - `--resolution` 支持 0.001 至 0.05，默认 0.01。自重阶段达到步数上限、文件缺失或区间校验失败时，程序返回非零退出码，不生成本次结果。
-- 仅支持单组均质边坡参数。详见[实测数据和适用范围](docs/fos.md)。
+- 本节命令行示例使用均质边坡。分层计算请使用[桌面工作台](docs/strata.md)。详见[实测数据和适用范围](docs/fos.md)。
 
 ## 三维场与候选剪切带
 

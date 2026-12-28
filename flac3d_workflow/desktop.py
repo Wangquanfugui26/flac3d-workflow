@@ -15,8 +15,10 @@ from tkinter import filedialog, messagebox, ttk
 
 import numpy as np
 
-from .cases import CASES, OPTIONS, defaults, prepare, normalize, slope_name
+from .cases import CASES, OPTIONS, defaults, geometry, prepare, normalize, slope_name
 from .core.grid import preview
+from .core.strata import plan_for
+from .geology import Geology, read_strata
 from .monitor import Monitor
 from .motion import read_motion, displaced, folded
 from .inspection import Inspection
@@ -123,7 +125,7 @@ def tool_icon(icon, color):
     return ImageTk.PhotoImage(im.resize((20, 20), Image.Resampling.LANCZOS))
 
 
-class Workbench(ViewTools, Monitor, Inspection, Publication):
+class Workbench(ViewTools, Monitor, Inspection, Publication, Geology):
     def __init__(self, win, base=None, executable=None):
         self.win = win
         win.title("岩土工作台   /   FLAC3D Workflow")
@@ -142,6 +144,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
         self.folder = self.data = self.timer = self.project = None
         self.mode, self.kind, self.layer = 0, "profile", 0
         self.entries = {}
+        self.init_layers({})
         self.bench_summary = tk.StringVar()
         self.pan = [0, 0]
         self.zoom = 1.0
@@ -156,6 +159,8 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
             ("<Control-s>", self.save),
             ("<Control-i>", self.import_file),
             ("<F5>", self.start),
+            ("<Control-z>", self.layer_history),
+            ("<Control-y>", lambda: self.layer_history(True)),
             ("<Home>", self.fit),
         ]:
             win.bind(key, lambda _, fn=action: None if self.busy else fn())
@@ -208,7 +213,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
             "模型(M)",
             [
                 ("几何属性", lambda: self.focus_node("geometry"), ""),
-                ("材料参数", lambda: self.focus_node("rock"), ""),
+                ("地层与材料", lambda: self.focus_node("rock"), ""),
                 ("计算条件", lambda: self.focus_node("solve"), ""),
             ],
         )
@@ -230,6 +235,9 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
                 (slope_name(4), lambda: self.new("slope"), ""),
                 ("矩形巷道开挖", lambda: self.new("road"), ""),
                 ("圆形巷道开挖", self.circle, ""),
+                ("风化分层边坡", lambda: self.layer_example("weathered"), ""),
+                ("倾斜软弱夹层边坡", lambda: self.layer_example("fitted"), ""),
+                ("层状围岩巷道", lambda: self.layer_example("road"), ""),
             ],
         )
         menu("帮助(H)", [("操作说明", self.help, "")])
@@ -254,6 +262,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
         self.save_btn = tool("保存", self.save, "save")
         self.import_btn = tool("导入剖面", self.import_file, "in", "#087960")
         divider()
+        tool("地层", lambda: self.focus_node("rock"), "cube", "#087960")
         tool("全图", self.fit, "fit")
         tool("网格", self.toggle_grid, "grid")
         divider()
@@ -413,7 +422,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
     def help(self):
         messagebox.showinfo(
             "工作区操作",
-            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、材料或计算条件，修改左下方属性。\nF5 启动求解。结果菜单可打开以往记录。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。\n单击锁定单元读数，Esc 解除。右键可布点、切换网格或出图。\n测点模式下单击中剖面布点，勾选对比，点击曲线定位计算步。\n坐标为模型局部坐标。变形倍数仅影响显示。",
+            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、地层与材料或计算条件。\n地层 → 绘制分界线，单击加点，右键完成。双击地层编辑参数。\nF5 启动求解。结果菜单可打开以往记录。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。\n单击锁定单元读数，Esc 解除。右键可布点、切换网格或出图。\n测点模式下单击中剖面布点，勾选对比，点击曲线定位计算步。\n坐标为模型局部坐标。变形倍数仅影响显示。",
         )
 
     def refresh_console(self):
@@ -445,15 +454,23 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
                 self.status.configure(text="尚无结果，请先计算或从结果菜单打开历史记录")
             return
         self.editor(key)
-        if key == "geometry":
+        if key in ("geometry", "rock"):
             self.show(0)
+        else:
+            self.draw()
 
     def editor(self, key):
+        self.draw_line = self.line_drag = None
         self.selected = key
         self.pane.yview_moveto(0)
         for child in self.prop.winfo_children():
             child.destroy()
         self.property_title.configure(text="属性   /   " + self.tree.item(key, "text"))
+
+        if key == "rock":
+            self.layer_panel()
+            if self.strata:
+                return
 
         def field(name, var, unit=""):
             line = row(self.prop, "#e3e7eb")
@@ -474,9 +491,14 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
 
         if key == "root":
             field("工程名称", self.name)
-            label(self.prop, "模型单位   m / kg / s\n均质模型   ·   小应变", 13, justify="left").pack(
-                anchor="w", padx=6, pady=8
-            )
+            label(
+                self.prop,
+                "模型单位   m / kg / s\n"
+                + (f"{len(self.strata)} 层" if self.strata else "均质模型")
+                + "   ·   小应变",
+                13,
+                justify="left",
+            ).pack(anchor="w", padx=6, pady=8)
             return
         if key == "geometry" and self.kind == "profile":
             label(self.prop, "地表折点   X, Z   (m)     每行一个点", 13).pack(
@@ -728,6 +750,8 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
         return {
             **values,
             "probes": self.probes,
+            "strata": self.strata,
+            "fit_layers": self.fit_layers,
             "name": self.name.get().strip() or NAMES[self.kind],
         }
 
@@ -739,6 +763,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
         self.mode = 0
         self.dirty = False
         values = normalize(kind, raw or defaults(kind))
+        self.init_layers(values)
         self.volume = self.solid = self.angle = self.motion = self.pin = self.pin_item = None
         self.factor.set("原形")
         self.metric.configure(values=self.metric_names(False))
@@ -782,18 +807,24 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
     def rename(self, *_):
         self.dirty = True
         self.tree.item("root", text=self.name.get() or NAMES[self.kind])
-        self.win.title(f"{self.name.get()}    —    岩土工作台 0.8.1")
+        self.win.title(f"{self.name.get()}    —    岩土工作台 0.9.0")
 
     def node_names(self):
         road = self.kind == "road"
         title = self.entries["shape"].get() + "巷道" if road else NAMES[self.kind]
         law = self.entries["law"].get() if road else "Mohr-Coulomb"
         self.tree.item("geometry", text=title + "   /   几何")
-        self.tree.item("rock", text="材料   ·   " + law)
+        self.tree.item(
+            "rock",
+            text=f"地层与材料   ·   {len(self.strata)} 层"
+            if self.strata
+            else "地层与材料   ·   " + law,
+        )
 
     def changed(self, *_):
         if self.kind == "road" and self.name.get() in ("矩形巷道", "圆形巷道"):
             self.name.set(self.entries["shape"].get() + "巷道")
+        self.draw_line = self.line_drag = None
         self.node_names()
         self.solid = self.volume = self.motion = self.pin = None
         self.dirty = True
@@ -838,7 +869,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
             for w in frame.winfo_children():
                 if isinstance(w, ttk.Combobox):
                     w.configure(state="disabled" if running else "readonly")
-                elif isinstance(w, (tk.Text, tk.Entry, tk.Button)):
+                elif isinstance(w, (tk.Text, tk.Entry, tk.Button, tk.Checkbutton)):
                     w.configure(state=state)
                 else:
                     lock(w)
@@ -857,6 +888,8 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
             return
         self.stop()
         self.mode = mode
+        if mode:
+            self.draw_line = self.line_drag = None
         if not mode:
             self.pin = None
         if mode:
@@ -907,6 +940,13 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
                 ("回放折减系数", stats["factor"]),
             ]
         )
+        if self.strata:
+            rows.append(
+                (
+                    "地层划分",
+                    f"{len(self.strata)} 层  /  " + ("贴层网格" if self.fit_layers else "单元中心"),
+                )
+            )
         for title, value in rows:
             line = row(self.prop, "#e3e7eb")
             label(line, title, 13, anchor="w", width=14, padx=6, pady=4).pack(side="left")
@@ -922,6 +962,9 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
 
     def start(self):
         if self.busy:
+            return
+        if self.draw_line is not None:
+            self.status.configure(text="请先右键完成分界线或按 Esc 取消")
             return
         raw, kind = self.raw(), self.kind
         try:
@@ -999,6 +1042,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
                 raise ValueError("Invalid geometry")
             vol = read_volume(path / "surface.npz")
             motion = read_motion(path / "motion.npz", data, vol, stats["zones"])
+            read_strata(path, raw, motion, data, vol)
             self.form(kind, raw=raw)
             self.motion = motion
             self.metric.configure(values=self.metric_names(motion is not None))
@@ -1096,6 +1140,8 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
 
     def spin(self, e):
         self.dragging = True
+        if self.geology_drag(e):
+            return
         if self.angle is None:
             if not self.picking:
                 self.move(e)
@@ -1138,10 +1184,17 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
         blank = self.kind == "profile" and not self.entries["points"].get().strip()
         error = None
         try:
-            p = prepare(self.kind, self.raw())
+            p = geometry(self.kind, self.raw())
         except ValueError as exc:
             error = str(exc)
             p = None
+        if not self.mode:
+            self.plan = None
+        if p and not self.mode:
+            try:
+                self.plan = plan_for(p, self.raw())
+            except ValueError as exc:
+                error = str(exc)
         self.param = p
         if self.kind == "slope":
             self.bench_summary.set(
@@ -1199,7 +1252,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
             title = self.draw_field(c, w, h, road)
             self.show_cell(self.pin, self.pin_item)
         else:
-            polys = preview(p)
+            polys = preview(p, self.plan)
             spacing = self.entries["density_level"].get()
             if road:
                 shape = p["shape"]
@@ -1211,11 +1264,19 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
                     title = (
                         f"{self.count} 个台阶   ·   整体边坡角 {p.overall_angle:.2f}°   ·   " + title
                     )
-            title += f"    |    {spacing}网格   {len(polys) * 2:,} 单元"
+            mesh_title = (
+                f"贴层网格 · 水平{spacing}" if self.plan and self.fit_layers else f"{spacing}网格"
+            )
+            title += f"    |    {mesh_title}   {len(polys) * 2:,} 单元"
             if self.angle is not None:
                 self.render_solid(p, w, h, None)
             else:
-                self.paint(polys * [s, -s] + [x, y], [model] * len(polys))
+                fills = (
+                    [self.plan.layers[j].color for j in self.plan.cells(polys)]
+                    if self.plan
+                    else [model] * len(polys)
+                )
+                self.paint(polys * [s, -s] + [x, y], fills)
                 if not road:
                     pts = [pt(*q) for q in p.profile]
                     c.create_line(pts, width=2, fill=ink)
@@ -1234,6 +1295,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
                                 )
                         elif len(pts) <= 15:
                             c.create_text(a, b - 14, text=f"P{i}", fill=ink, font=("Consolas", -12))
+            self.draw_geology(pt, polys, error)
         if self.angle is None:
             self.markers()
         else:
@@ -1272,6 +1334,8 @@ class Workbench(ViewTools, Monitor, Inspection, Publication):
                     + "、".join(sides[k] for k in stats["contact"])
                     + "边界，建议扩大计算域对比"
                 )
+        if self.strata and not road and not stats["contact"]:
+            warning += "    |    分层边坡，请对比加密网格结果"
         self.alert.configure(text=warning + ("   |   计算步非物理时间" if replay else ""))
         if replay:
             self.step.configure(text=f"第 {data['steps'][idx]} 步")

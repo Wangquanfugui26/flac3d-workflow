@@ -119,6 +119,14 @@ def defaults(kind):
 
 
 def prepare(kind, raw):
+    from .core.strata import plan_for
+
+    spec = geometry(kind, raw)
+    plan_for(spec, raw)
+    return spec
+
+
+def geometry(kind, raw):
     raw = normalize(kind, raw)
     level = OPTIONS["density_level"].index(raw["density_level"])
     if kind == "road":

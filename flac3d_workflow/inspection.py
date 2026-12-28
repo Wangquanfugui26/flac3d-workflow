@@ -116,10 +116,17 @@ class Inspection:
         return None, None
 
     def clear_pin(self):
+        if self.draw_line is not None or self.line_drag is not None:
+            self.draw_line = self.line_drag = None
+            self.status.configure(text="已取消绘制")
+            self.draw()
+            return
         self.pin = self.pin_item = None
         self.show_cell(None, None)
 
     def pick_cell(self, e):
+        if self.geology_release(e):
+            return
         if not self.busy and not self.dragging:
             for key in reversed(self.canvas.find_overlapping(e.x, e.y, e.x, e.y)):
                 if key in self.cube_hits:
@@ -164,9 +171,15 @@ class Inspection:
             lines.append(f"竖向位移    {row[3]:.5g} mm")
         lines.append(f"总位移        {row[0]:.5g} mm")
         lines.append(f"剪应变增量  {row[1]:.5g}")
+        if "material" in fields:
+            layer = self.strata[fields["material"][i]]
+            lines.insert(1, layer["name"] + "   ·   " + layer.get("law", "Mohr-Coulomb"))
         self.readout.set("\n".join(lines))
 
     def context_menu(self, e):
+        if self.draw_line is not None:
+            self.finish_line()
+            return
         if self.busy:
             return
         menu = tk.Menu(self.canvas, tearoff=False)
