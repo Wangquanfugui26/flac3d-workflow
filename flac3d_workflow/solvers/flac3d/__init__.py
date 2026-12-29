@@ -1,4 +1,5 @@
 """Adapter for a separately installed FLAC3D console."""
+
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -6,6 +7,7 @@ from .. import Backend
 from .model_generator import ModelGenerator
 from .runner import BatchSolver, FLAC3DRunner, SolverConfig, SolverResult
 from .fos import run_fos
+from .study import study_case
 
 
 def generate(template: str, params: dict, output: Path) -> None:
@@ -17,7 +19,9 @@ def solve(script: str, output: Path, executable: Optional[str], timeout: int) ->
     return FLAC3DRunner(config).run_script(script, str(output))
 
 
-def batch(template: str, cases: Iterable[dict], root: Path, executable: Optional[str], timeout: int) -> dict:
+def batch(
+    template: str, cases: Iterable[dict], root: Path, executable: Optional[str], timeout: int
+) -> dict:
     if root.exists() and (any(root.glob("model_*")) or (root / "summary.csv").exists()):
         raise ValueError("Existing batch files found. Choose a new --output-dir.")
     solver = BatchSolver(executable or SolverConfig.flac3d_path)
@@ -33,13 +37,24 @@ def batch(template: str, cases: Iterable[dict], root: Path, executable: Optional
 
 def export_fields(case, output, executable, state, percentile, timeout):
     from .fields import export_case
+
     return export_case(case, output, executable, state, percentile, timeout)
 
 
 def workstation(*args, **kwargs):
     from .workstation import run
+
     return run(*args, **kwargs)
 
 
-backend = Backend(tuple(ModelGenerator.SUPPORTED_TEMPLATES), "model.dat",
-                  generate, solve, batch, run_fos, export_fields, workstation)
+backend = Backend(
+    tuple(ModelGenerator.SUPPORTED_TEMPLATES),
+    "model.dat",
+    generate,
+    solve,
+    batch,
+    run_fos,
+    export_fields,
+    workstation,
+    study_case,
+)

@@ -1,6 +1,8 @@
 # flac3d-workflow
 
-**[Desktop workbench 0.9.0](docs/desktop.md)** · Run `flac3d-desktop` after installation. Import a surface profile or use the benched slope, rectangular or circular roadway examples. Edit bench heights, face angles and berm widths individually and see the overall slope angle. Inspect cells in 3D, replay recorded nodal motion, compare probes and export figures or animations. Install with `python -m pip install ".[video]"` for optional MP4 encoding. The UI is in Chinese.
+**[Desktop workbench 0.10.0](docs/desktop.md)** · Run `flac3d-desktop` after installation. Import a surface profile or use the benched slope, rectangular or circular roadway examples. Edit bench heights, face angles and berm widths individually and see the overall slope angle. Inspect cells in 3D, replay recorded nodal motion, compare probes and export figures or animations. Install with `python -m pip install ".[video]"` for optional MP4 encoding. The UI is in Chinese.
+
+**[Sensitivity and mesh study](docs/study.md)** · Press F6 for three mesh levels crossed with symmetric material perturbations. The desktop tool checks each strength reduction bracket, ranks dimensionless sensitivities and reports unresolved comparisons. Run `python examples/verify_study.py` to recalculate the comparisons from the [published numerical results](examples/mesh_sensitivity.csv) without a solver.
 
 **[Layered models and mesh comparisons](docs/strata.md)** · Sketch boundaries or import multiple DXF lines, reuse a local material library and inspect per-zone assignments. Try the weathered slope, dipping weak seam and layered roadway. Run `python examples/layer_inputs.py layer-demo` to create editable examples and a DXF exercise. Results are teaching benchmarks only.
 

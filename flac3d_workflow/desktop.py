@@ -159,6 +159,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication, Geology):
             ("<Control-s>", self.save),
             ("<Control-i>", self.import_file),
             ("<F5>", self.start),
+            ("<F6>", self.open_study),
             ("<Control-z>", self.layer_history),
             ("<Control-y>", lambda: self.layer_history(True)),
             ("<Home>", self.fit),
@@ -217,7 +218,14 @@ class Workbench(ViewTools, Monitor, Inspection, Publication, Geology):
                 ("计算条件", lambda: self.focus_node("solve"), ""),
             ],
         )
-        menu("计算(S)", [("开始计算", self.start, "F5"), ("设置 FLAC3D 控制台…", self.select, "")])
+        menu(
+            "计算(S)",
+            [
+                ("开始计算", self.start, "F5"),
+                ("敏感性与网格收敛…", self.open_study, "F6"),
+                ("设置 FLAC3D 控制台…", self.select, ""),
+            ],
+        )
         result = menu(
             "结果(R)",
             [
@@ -238,6 +246,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication, Geology):
                 ("风化分层边坡", lambda: self.layer_example("weathered"), ""),
                 ("倾斜软弱夹层边坡", lambda: self.layer_example("fitted"), ""),
                 ("层状围岩巷道", lambda: self.layer_example("road"), ""),
+                ("研究 · 夹层敏感性与网格", self.research_example, ""),
             ],
         )
         menu("帮助(H)", [("操作说明", self.help, "")])
@@ -267,6 +276,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication, Geology):
         tool("网格", self.toggle_grid, "grid")
         divider()
         self.go = tool("计算 F5", self.start, "run", "#128150")
+        self.study_button = tool("研究", self.open_study, "grid", "#00796e")
         tool("历史", self.open_case, "clock")
         tool("三维", self.open_3d, "cube")
         tool("显示", self.appearance, "grid", "#008379")
@@ -422,7 +432,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication, Geology):
     def help(self):
         messagebox.showinfo(
             "工作区操作",
-            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、地层与材料或计算条件。\n地层 → 绘制分界线，单击加点，右键完成。双击地层编辑参数。\nF5 启动求解。结果菜单可打开以往记录。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。\n单击锁定单元读数，Esc 解除。右键可布点、切换网格或出图。\n测点模式下单击中剖面布点，勾选对比，点击曲线定位计算步。\n坐标为模型局部坐标。变形倍数仅影响显示。",
+            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、地层与材料或计算条件。\n地层 → 绘制分界线，单击加点，右键完成。双击地层编辑参数。\nF5 启动求解，F6 进行参数敏感性和网格对照。结果菜单可打开以往记录。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。\n单击锁定单元读数，Esc 解除。右键可布点、切换网格或出图。\n测点模式下单击中剖面布点，勾选对比，点击曲线定位计算步。\n坐标为模型局部坐标。变形倍数仅影响显示。",
         )
 
     def refresh_console(self):
@@ -807,7 +817,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication, Geology):
     def rename(self, *_):
         self.dirty = True
         self.tree.item("root", text=self.name.get() or NAMES[self.kind])
-        self.win.title(f"{self.name.get()}    —    岩土工作台 0.9.0")
+        self.win.title(f"{self.name.get()}    —    岩土工作台 0.10.0")
 
     def node_names(self):
         road = self.kind == "road"
@@ -960,6 +970,30 @@ class Workbench(ViewTools, Monitor, Inspection, Publication, Geology):
     def mark(self, b, active):
         b.configure(bg="#285c88" if active else "#f4f6f8", fg="white" if active else INK)
 
+    def research_example(self):
+        from .examples import study_example
+
+        if self.leave():
+            kind, raw = study_example()
+            self.form(kind, raw=raw)
+            self.active_stratum = 1
+            self.focus_node("rock")
+            self.open_study()
+
+    def open_study(self):
+        from .study_view import StudyWindow
+
+        if self.busy or getattr(self, "exporting", False):
+            return
+        if getattr(self, "research", None) and self.research.win.winfo_exists():
+            self.research.win.lift()
+            return
+        if self.draw_line is not None:
+            self.status.configure(text="请先完成分界线或按 Esc 取消")
+            return
+        self.stop()
+        self.research = StudyWindow(self)
+
     def start(self):
         if self.busy:
             return
@@ -1065,6 +1099,9 @@ class Workbench(ViewTools, Monitor, Inspection, Publication, Geology):
                 webbrowser.open(self.folder.as_uri())
 
     def close(self):
+        if getattr(self, "research", None) and self.research.win.winfo_exists():
+            self.research.win.lift()
+            return
         if getattr(self, "exporting", False):
             messagebox.showinfo("正在出图", "请等待导出完成后关闭。")
             return

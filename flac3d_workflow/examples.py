@@ -87,3 +87,19 @@ def layered_case(key):
             raw["name"] = "贴层加密 · 倾斜软弱夹层"
             raw["strata"][1]["rows"] = 5
     return kind, raw
+
+
+def study_example():
+    """Same 140 m benched cross-section expressed as surface vertices."""
+    _, original = layered_case("fitted")
+    raw = dict(
+        defaults("profile"),
+        density_level="粗",
+        fit_layers=True,
+        strata=original["strata"],
+        name="台阶式边坡 · 软弱夹层网格对照",
+        points="0,0\n10,10\n18,10\n28,20\n34,20\n44,30\n50,30\n60,40\n100,40",
+    )
+    for layer, rows in zip(raw["strata"], (3, 2, 4)):
+        layer["rows"] = rows
+    return "profile", raw

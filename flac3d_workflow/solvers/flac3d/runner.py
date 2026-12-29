@@ -1,9 +1,11 @@
 """FLAC3D execution control and batch solving."""
 
 import subprocess
+import tempfile
+from contextlib import contextmanager
 import shutil
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Optional
 from pathlib import Path
 
@@ -15,6 +17,7 @@ from .summary import write_summary
 @dataclass
 class SolverConfig:
     """Configuration for FLAC3D solver execution."""
+
     flac3d_path: str = "flac3d.exe"
     working_dir: str = "."
     timeout_seconds: int = 3600
@@ -47,18 +50,20 @@ class FLAC3DRunner:
         local = output_dir.resolve() / script_path.name
         if local != script_path:
             shutil.copyfile(script_path, local)
-        cmd = self._build_command(local, output_dir)
         start_time = time.time()
 
         try:
-            result = subprocess.run(
-                cmd,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                capture_output=True,
-                text=True, errors="replace", stdin=subprocess.DEVNULL,
-                timeout=self.config.timeout_seconds,
-                cwd=str(output_dir),
-            )
+            with self._script_argument(local) as argument:
+                result = subprocess.run(
+                    self._build_command(argument, output_dir),
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    capture_output=True,
+                    text=True,
+                    errors="replace",
+                    stdin=subprocess.DEVNULL,
+                    timeout=self.config.timeout_seconds,
+                    cwd=str(output_dir),
+                )
             duration = time.time() - start_time
 
             log = result.stdout + result.stderr
@@ -71,14 +76,17 @@ class FLAC3DRunner:
                 success=ok,
                 exit_code=result.returncode,
                 duration_seconds=duration,
-                log_content=log, status=status, ratio=ratio,
+                log_content=log,
+                status=status,
+                ratio=ratio,
                 error_message="" if ok else f"{status} (see {output_dir / 'solver.log'})",
             )
 
         except subprocess.TimeoutExpired as exc:
             log = "".join(
                 part.decode("utf8", errors="replace") if isinstance(part, bytes) else part
-                for part in (exc.stdout, exc.stderr) if part
+                for part in (exc.stdout, exc.stderr)
+                if part
             )
             (output_dir / "solver.log").write_text(log, encoding="utf8")
             status = "solver_error" if classify_log(log, 0)[0] == "solver_error" else "timeout"
@@ -86,7 +94,9 @@ class FLAC3DRunner:
                 script_path=str(script_path),
                 output_dir=str(output_dir),
                 success=False,
-                exit_code=-1, log_content=log, status=status,
+                exit_code=-1,
+                log_content=log,
+                status=status,
                 error_message=f"{status} after {self.config.timeout_seconds}s (see solver.log)",
                 duration_seconds=time.time() - start_time,
             )
@@ -97,6 +107,26 @@ class FLAC3DRunner:
                 success=False,
                 error_message=f"FLAC3D executable not found: {self.config.flac3d_path}",
             )
+
+    @contextmanager
+    def _script_argument(self, local: Path):
+        # The V7 console loses non-ASCII command-line characters. Python already
+        # sets the working directory with Unicode APIs, so only pass a basename.
+        if str(local).isascii() or "console" not in Path(self.config.flac3d_path).stem.lower():
+            yield local
+        elif local.name.isascii():
+            yield Path(local.name)
+        else:
+            suffix = local.suffix if local.suffix.isascii() else ".dat"
+            with tempfile.NamedTemporaryFile(
+                dir=local.parent, prefix="fw-", suffix=suffix, delete=False
+            ) as f:
+                temp = Path(f.name)
+            try:
+                shutil.copyfile(local, temp)
+                yield Path(temp.name)
+            finally:
+                temp.unlink(missing_ok=True)
 
     def _build_command(self, script_path: Path, output_dir: Path) -> list[str]:
         """Build FLAC3D command line arguments."""
