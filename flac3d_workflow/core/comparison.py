@@ -119,7 +119,7 @@ def case_labels(cases):
 class Pair:
     """Compare cases in a common local box, never by matching cell numbers."""
 
-    def __init__(self, first, second):
+    def __init__(self, first, second, *, points=None):
         if first.path.resolve() == second.path.resolve():
             raise ValueError("请选择另一个计算结果目录")
         for case in (first, second):
@@ -131,6 +131,14 @@ class Pair:
             raise ValueError("两个模型的局部坐标范围不一致，无法共用视角与剖切")
         self.cases = [first, second]
         self.labels = case_labels(self.cases)
+        # Scratch points belong to this comparison only. Never alter the original project lists.
+        self.probes = []
+        initial = first.raw.get("probes", []) if points is None else points
+        for group in (initial, second.raw.get("probes", [])):
+            for x, z in group:
+                point = [float(x), float(z)]
+                if point not in self.probes:
+                    self.probes.append(point)
         self.auto = tuple(min(a, b) for a, b in zip(first.motion["auto"], second.motion["auto"]))
         self.ranges = {}
         for final in (False, True):

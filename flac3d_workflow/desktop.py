@@ -827,7 +827,7 @@ class Workbench(
             for x, z in values.get("probes", [])
             if math.isfinite(float(x)) and math.isfinite(float(z))
         ]
-        self.sync_points()
+        self.sync_points(keep=swapping)
         self.bench_rows = (
             [self.bench_vars(item) for item in values.get("benches", [])] if kind == "slope" else []
         )
@@ -862,7 +862,7 @@ class Workbench(
     def rename(self, *_):
         self.dirty = True
         self.tree.item("root", text=self.name.get() or NAMES[self.kind])
-        self.win.title(f"{self.name.get()}    —    岩土工作台 0.17.0")
+        self.win.title(f"{self.name.get()}    —    岩土工作台 0.18.0")
 
     def node_names(self):
         self.sync_layer_tree()

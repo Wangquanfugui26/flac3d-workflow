@@ -5,7 +5,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk, filedialog
 
-from .figures import FigureSpec, export_figure
+from .figures import FigureSpec, PairChart, export_figure
 from .viewport import RAMPS
 from .monitor import METRICS
 
@@ -37,6 +37,7 @@ class Publication:
             self.kind,
             grid=self.grid.get(),
             mesh_color=self.mesh_color,
+            pair_chart=PairChart.capture(self.pair, self.point.current(), METRICS[self.metric.get()]),
         )
 
     def export_dialog(self):
@@ -61,8 +62,9 @@ class Publication:
 
         formats = ["PNG", "TIFF", "SVG", "PDF"]
         types = ["当前云图"]
-        if spec.points:
-            types.append("测点曲线")
+        chart_option = "A、B 测点曲线" if self.pair else "测点曲线"
+        if spec.pair_chart or (not self.pair and spec.points):
+            types.append(chart_option)
         if self.mode == 2:
             types.append("完整回放")
         source = combo(0, "内容", types)
@@ -79,7 +81,7 @@ class Publication:
 
         def configure(*_):
             movie = source.get() == "完整回放"
-            chart = source.get() == "测点曲线"
+            chart = source.get() == chart_option
             fmt.configure(values=["MP4", "GIF", "ZIP"] if movie else formats)
             fmt.current(0)
             alpha.configure(state="disabled" if movie else "normal")
@@ -88,6 +90,8 @@ class Publication:
             state.configure(
                 text="31 帧，计算步 0–1200。ZIP 内为连续 PNG。"
                 if movie
+                else f"导出 M{spec.pair_chart.number} 的双工况{spec.metric}回放曲线，缺测工况只做标注。"
+                if chart and spec.pair_chart
                 else f"导出全部有效测点的{spec.metric}曲线。"
                 if chart
                 else "自动适配全图，保留视角、色阶与变形倍数。"
@@ -128,7 +132,9 @@ class Publication:
                 title="导出",
                 defaultextension=ext,
                 filetypes=[(fmt.get(), "*" + ext)],
-                initialfile=spec.name + "-" + source.get() + ext,
+                initialfile=f"AB-M{spec.pair_chart.number}-测点曲线{ext}"
+                if spec.pair_chart and source.get() == chart_option
+                else spec.name + "-" + source.get() + ext,
             )
             if not filename:
                 return
@@ -138,7 +144,7 @@ class Publication:
             spec.font = "SimSun" if font.current() else "Microsoft YaHei"
             spec.transparent = transparent.get()
             spec.side = side.get()
-            params = (spec, filename, int(dpi.get()), source.get() == "测点曲线", int(fps.get()))
+            params = (spec, filename, int(dpi.get()), source.get() == chart_option, int(fps.get()))
             for b in (run, close):
                 b.configure(state="disabled")
             self.exporting = True

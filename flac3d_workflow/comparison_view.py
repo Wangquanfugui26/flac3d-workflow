@@ -122,7 +122,8 @@ class ComparisonView:
             primary = (
                 self.pair.cases[0] if self.pair and self.active_case == 1 else self.current_result()
             )
-            candidate = Pair(primary, read_result(path))
+            # Preserve temporary measurements when the operator replaces B.
+            candidate = Pair(primary, read_result(path), points=self.pair.probes if self.pair else None)
         except Exception as exc:
             self.status.configure(text="无法对比    ·    " + str(exc)[:120], fg="#a52c1d")
             return
@@ -192,6 +193,7 @@ class ComparisonView:
         self.pair = None
         self.active_case = 0
         self.pair_bar.pack_forget()
+        self.sync_points()
         self.compare_label.set("工况对比…    F8")
         if redraw:
             self.draw()

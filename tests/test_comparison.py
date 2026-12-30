@@ -52,6 +52,22 @@ def test_shared_units_and_limits():
         Pair(a, b)
 
 
+def test_shared_probes_do_not_edit_projects():
+    a, b = sample("a", 1), sample("b", 2)
+    a.raw["probes"] = [[2, 3], [3, 4]]
+    b.raw["probes"] = [["3", "4"], [5, 6]]
+    p = Pair(a, b)
+    assert p.probes == [[2, 3], [3, 4], [5, 6]]
+    p.probes.pop(0)
+    p.probes.append([7, 8])
+    replacement = Pair(a, sample("other", 1), points=p.probes)
+    assert replacement.probes == [[3, 4], [5, 6], [7, 8]]
+    replacement.probes[0][0] = -1
+    assert a.raw["probes"] == [[2, 3], [3, 4]]
+    assert b.raw["probes"] == [["3", "4"], [5, 6]]
+    assert p.probes[0][0] == 3
+
+
 def test_block_incompatible_archives():
     a = sample("a", 1)
     b = sample("b", 2)

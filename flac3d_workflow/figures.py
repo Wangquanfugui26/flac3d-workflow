@@ -10,11 +10,40 @@ import zipfile
 import numpy as np
 
 from .motion import STATE, displaced, projected, arrows, folded
-from .monitor import COLORS
+from .monitor import COLORS, PAIR_COLORS
+from .core.probes import paired_samples
 from .viewport import field_colors, rotate, UNITS, LAYERS, FLAGS
 
 INK = "#183348"
 GREY = "#536778"
+
+
+@dataclass(frozen=True)
+class PairChart:
+    """Snapshot a selected point before the desktop hands it to the render thread."""
+
+    number: int
+    point: tuple
+    labels: tuple
+    zones: tuple
+    factors: tuple
+    series: tuple
+
+    @classmethod
+    def capture(cls, pair, index, column):
+        if not pair or index < 0:
+            return None
+        records = paired_samples(pair, index)
+        if not any(records):
+            return None
+        return cls(
+            index + 1,
+            tuple(pair.probes[index]),
+            pair.labels,
+            tuple(c.data["ids"][r[0]] if r else None for c, r in zip(pair.cases, records)),
+            tuple(c.stats["factor"] for c in pair.cases if not c.road),
+            tuple(r[1][:, column].copy() if r else None for r in records),
+        )
 
 
 @dataclass
@@ -43,6 +72,7 @@ class FigureSpec:
     font: str = "Microsoft YaHei"
     side: str = "右侧"
     mesh_color: str = "#475866"
+    pair_chart: PairChart = None
 
 
 def caption(spec, frame):
@@ -229,6 +259,54 @@ def plot_map(fig, spec, frame, fonts):
     return ax
 
 
+def plot_pair(fig, ax, spec, fonts):
+    from matplotlib.lines import Line2D
+
+    pair = spec.pair_chart
+    for i, values in enumerate(pair.series):
+        color = PAIR_COLORS[i]
+        style = "--" if i else "-"
+        y = 0.745 - 0.23 * i
+        if values is not None:
+            ax.plot(
+                spec.data["steps"],
+                values,
+                color=color,
+                lw=1.7,
+                ls=style,
+                marker="s" if i else "o",
+                ms=3,
+                markevery=3,
+            )
+            fig.add_artist(
+                Line2D([0.77, 0.815], [y, y], transform=fig.transFigure, color=color, ls=style, lw=1.7)
+            )
+        fig.text(
+            0.825,
+            y,
+            "工况 " + "AB"[i],
+            va="center",
+            color=color,
+            fontsize=11,
+            fontfamily=fonts,
+            weight="bold",
+        )
+        fig.text(
+            0.77, y - 0.075, pair.labels[i], fontsize=9.5, fontfamily=fonts, color=INK, parse_math=False
+        )
+        cell = "无对应单元" if values is None else f"单元 #{pair.zones[i]}"
+        fig.text(0.77, y - 0.13, cell, fontsize=9.5, fontfamily=fonts, color=GREY)
+    ax.set_xlim(0, spec.data["steps"][-1])
+    x, z = pair.point
+    info = f"中剖面   /   X = {x:.4f} m    Z = {z:.4f} m"
+    if pair.factors:
+        a, b = pair.factors
+        info += f"   /   固定折减 {a:g}" if a == b else f"   /   折减不同    A {a:g}    B {b:g}"
+    else:
+        info += "   /   开挖回放"
+    return info
+
+
 def figure(spec, dpi, frame, chart=False):
     from matplotlib.figure import Figure
     from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -236,31 +314,37 @@ def figure(spec, dpi, frame, chart=False):
     fonts = ["Times New Roman", spec.font, "DejaVu Sans"]
     fig = Figure(figsize=(9.6, 5.4), dpi=dpi, facecolor="white")
     FigureCanvasAgg(fig)
+    title = spec.name if len(spec.name) <= 21 else spec.name[:20] + "…"
     if chart:
-        ax = fig.add_axes([0.12, 0.15, 0.68, 0.64])
-        for number, idx, v in spec.points:
-            ax.plot(
-                spec.data["steps"],
-                v[:, spec.column],
-                lw=1.7,
-                marker="o",
-                ms=3,
-                markevery=3,
-                label=f"M{number + 1}",
-                color=COLORS[number % len(COLORS)],
+        ax = fig.add_axes([0.12, 0.15, 0.61 if spec.pair_chart else 0.68, 0.64])
+        if spec.pair_chart:
+            title = f"M{spec.pair_chart.number} 同坐标工况对比"
+            label = spec.metric
+            info = plot_pair(fig, ax, spec, fonts)
+        else:
+            for number, idx, v in spec.points:
+                ax.plot(
+                    spec.data["steps"],
+                    v[:, spec.column],
+                    lw=1.7,
+                    marker="o",
+                    ms=3,
+                    markevery=3,
+                    label=f"M{number + 1}",
+                    color=COLORS[number % len(COLORS)],
+                )
+            ax.legend(
+                loc="upper left",
+                bbox_to_anchor=(1.01, 1),
+                frameon=False,
+                prop={"family": fonts, "size": 10},
             )
+            label = "监测曲线"
+            info = "开挖卸荷" if spec.kind == "road" else f"固定折减 {spec.stats['factor']:g}"
+            info += "   /   中剖面   /   计算步 0 – 1200"
         ax.grid(lw=0.6, color="#dfe5e9")
         ax.set_xlabel("计算步", fontfamily=fonts)
         ax.set_ylabel(spec.metric, fontfamily=fonts)
-        ax.legend(
-            loc="upper left",
-            bbox_to_anchor=(1.01, 1),
-            frameon=False,
-            prop={"family": fonts, "size": 10},
-        )
-        label = "监测曲线"
-        info = "开挖卸荷" if spec.kind == "road" else f"固定折减 {spec.stats['factor']:g}"
-        info += "   /   中剖面   /   计算步 0 – 1200"
     else:
         ax = plot_map(fig, spec, frame, fonts)
         scene = "中剖面"
@@ -271,7 +355,7 @@ def figure(spec, dpi, frame, chart=False):
     fig.text(
         0.065,
         0.915,
-        (spec.name if len(spec.name) <= 21 else spec.name[:20] + "…") + "   /   " + label,
+        title + "   /   " + label,
         color=INK,
         fontsize=15,
         fontfamily=fonts,
@@ -297,7 +381,7 @@ def export_figure(spec, path, dpi=300, chart=False, fps=5, progress=lambda _: No
     with tempfile.TemporaryDirectory(dir=path.parent) as work:
         target = Path(work) / ("plot" + suffix)
         if suffix in (".png", ".tif", ".tiff", ".svg", ".pdf"):
-            if chart and not spec.points:
+            if chart and not spec.points and not spec.pair_chart:
                 raise ValueError("请先添加有效测点")
             fig = figure(spec, dpi, spec.frame, chart)
             fig.savefig(target, transparent=spec.transparent, dpi=dpi)
