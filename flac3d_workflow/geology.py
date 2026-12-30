@@ -8,10 +8,8 @@ from tkinter import colorchooser, filedialog, messagebox, ttk
 import numpy as np
 
 from .cases import geometry, CASES
-from .core.grid import preview
 from .core.strata import BOUNDS, COLORS, LAWS, checked_line, elevation, material, plan_for
 from .examples import layered_case, stratum
-from .monitor import locate
 from .profiles import dxf_lines, points as surface_points
 
 
@@ -57,6 +55,7 @@ def read_strata(path, raw, motion, data, volume):
 
 class Geology:
     def init_layers(self, raw):
+        self.hidden_layers = set()
         self.strata = deepcopy(raw.get("strata", []))
         self.fit_layers = raw.get("fit_layers", False)
         self.active_stratum = 0
@@ -67,8 +66,8 @@ class Geology:
         if self.leave():
             kind, raw = layered_case(key)
             self.form(kind, raw=raw)
-            self.focus_node("rock")
             self.active_stratum = 1
+            self.focus_node("stratum1")
 
     def update_layers(self, items, index=0, fit=None, record=True):
         if self.busy:
@@ -83,6 +82,7 @@ class Geology:
         self.draw_line = self.line_drag = None
         self.strata, self.active_stratum, self.fit_layers = deepcopy(items), index, fit
         self.changed()
+        self.focus_node(f"stratum{index}" if items else "rock")
         self.editor("rock")
         return True
 
@@ -126,37 +126,41 @@ class Geology:
                 ("重做", lambda: self.layer_history(True)),
             )
             return
-        tree = ttk.Treeview(
-            panel, columns=("rows",), height=min(6, len(self.strata)), selectmode="browse"
+        i = self.active_stratum
+        item = self.strata[i]
+
+        def caption(text, fg="#213e55"):
+            tk.Label(
+                panel,
+                text=text,
+                bg="white",
+                fg=fg,
+                font=("Microsoft YaHei UI", -13),
+                anchor="w",
+                justify="left",
+                wraplength=246,
+            ).pack(fill="x", padx=7, pady=3)
+
+        location = (
+            f"{item.get('rows', 4)} 行"
+            if self.fit_layers
+            else (f"顶界 {len(item['roof'])} 点" if item.get("roof") else "地表")
         )
-        tree.heading("#0", text="岩层  /  从上到下", anchor="w")
-        tree.heading("rows", text="行数" if self.fit_layers else "顶界")
-        tree.column("#0", width=140, minwidth=76)
-        tree.column("rows", width=50, anchor="center", stretch=False)
-        bar = ttk.Scrollbar(panel, command=tree.yview)
-        tree.configure(yscrollcommand=bar.set)
-        if len(self.strata) > 6:
-            bar.pack(side="right", fill="y")
-        tree.pack(fill="x", pady=3)
-        tree.icons = []
-        for i in reversed(range(len(self.strata))):
-            item = self.strata[i]
-            im = tk.PhotoImage(width=13, height=13)
-            im.put(item["color"], to=(0, 0, 13, 13))
-            tree.icons.append(im)
-            roof = item.get("roof")
-            tree.insert(
-                "",
-                "end",
-                iid=str(i),
-                text="  " + item["name"],
-                image=im,
-                values=(
-                    item.get("rows", 4) if self.fit_layers else f"{len(roof)} 点" if roof else "地表",
-                ),
-            )
-        tree.selection_set(str(self.active_stratum))
-        tree.see(str(self.active_stratum))
+        caption(f"{item['name']}   /   {location}")
+        actions(
+            (
+                "显示本层" if i in self.hidden_layers else "隐藏本层",
+                lambda: self.layer_action("toggle"),
+            ),
+            ("仅看本层", lambda: self.layer_action("only")),
+            ("定位", lambda: self.layer_action("fit")),
+            ("全部显示", lambda: self.layer_action("all")),
+        )
+        caption("仅改变预览，计算始终包含全部地层。", "#496780")
+        text = f"{item.get('law', LAWS[0])}    E {item['young']} MPa"
+        if item.get("law") != "弹性":
+            text += f"\nc {item['cohesion']} kPa    φ {item['friction']}°"
+        caption(text)
         actions(
             ("编辑参数", self.edit_stratum),
             ("合并", self.merge_layer),
@@ -176,30 +180,7 @@ class Geology:
             tk.Checkbutton(
                 panel, text="贴层网格  /  按各层行数划分", variable=fit, command=switch, bg="white"
             ).pack(anchor="w")
-        note = tk.Label(
-            panel,
-            bg="white",
-            fg="#345875",
-            font=("Microsoft YaHei UI", -13),
-            anchor="w",
-            justify="left",
-        )
-        note.pack(fill="x", padx=7, pady=3)
-
-        def select(e=None):
-            if not tree.selection() or self.busy:
-                return
-            self.active_stratum = int(tree.selection()[0])
-            item = self.strata[self.active_stratum]
-            text = f"{item.get('law', LAWS[0])}    E {item['young']} MPa"
-            if item.get("law") != "弹性":
-                text += f"\nc {item['cohesion']} kPa    φ {item['friction']}°"
-            note.configure(text=text + "\n双击编辑  ·  拖动顶界控制点")
-            self.draw()
-
-        tree.bind("<<TreeviewSelect>>", select)
-        tree.bind("<Double-1>", lambda e: self.edit_stratum())
-        select()
+        caption("单击树中色块切换显隐，双击名称编辑。\n剖面可拖动选中地层的顶界控制点。", "#496780")
 
     def merge_layer(self):
         i = self.active_stratum
@@ -381,6 +362,7 @@ class Geology:
             return
         if self.picking:
             self.toggle_points()
+        self.reset_visibility()
         self.change_view("中剖面")
         self.draw_line = []
         self.draw()
@@ -473,7 +455,7 @@ class Geology:
         if self.draw_line is not None:
             self.draw_line.append(self.model_point(e))
             self.draw()
-        elif self.strata and self.selected == "rock":
+        elif self.strata and self.selected == "rock" and self.active_stratum not in self.hidden_layers:
             for j, (x, z) in enumerate(self.strata[self.active_stratum].get("roof", [])):
                 if np.hypot(e.x - self.ox - x * self.scale, e.y - self.oy + z * self.scale) < 8:
                     self.line_drag = j
@@ -494,7 +476,7 @@ class Geology:
         return True
 
     def geology_release(self, e):
-        if self.busy or self.mode or self.picking or self.angle is not None or not self.param:
+        if self.busy or self.mode or self.picking or not self.param:
             return False
         if self.draw_line is not None:
             return True
@@ -509,15 +491,10 @@ class Geology:
                     self.draw()
                     self.status.configure(text=str(exc), fg="#ad3220")
             return True
-        if self.plan and not self.dragging and e.y > 27:
-            quads = preview(self.param, self.plan)
-            idx = locate(quads, *self.model_point(e))
-            if idx is not None:
-                self.active_stratum = int(self.plan.cells(quads[idx : idx + 1])[0])
-                if self.selected != "rock":
-                    self.focus_node("rock")
-                else:
-                    self.editor("rock")
+        if self.plan and not self.dragging:
+            i = self.layer_at(e.x, e.y)
+            if i is not None:
+                self.focus_node(f"stratum{i}")
                 return True
         return False
 
@@ -534,13 +511,35 @@ class Geology:
             )
             for k, l in enumerate(reversed(self.plan.layers)):
                 y = 48 + k * 21
-                c.create_rectangle(39, y - 6, 51, y + 6, fill=l.color, outline=self.ink)
-                c.create_text(
-                    58, y, text=l.name, fill=self.ink, anchor="w", font=("Microsoft YaHei UI", -13)
+                i = len(self.strata) - 1 - k
+                hidden = i in self.hidden_layers
+                active = i == self.active_stratum and self.selected == "rock"
+                box = c.create_rectangle(
+                    39,
+                    y - 6,
+                    51,
+                    y + 6,
+                    fill="" if hidden else l.color,
+                    outline=self.ink,
+                    width=2 if active else 1,
                 )
+                name = c.create_text(
+                    58,
+                    y,
+                    text=l.name + ("  · 隐藏" if hidden else ""),
+                    fill=self.ink,
+                    anchor="w",
+                    font=("Microsoft YaHei UI", -13, "bold" if active else "normal"),
+                )
+                self.legend_hits[box] = self.legend_hits[name] = i
         if self.angle is not None:
             return
-        if self.strata and self.selected == "rock" and not self.picking:
+        if (
+            self.strata
+            and self.selected == "rock"
+            and not self.picking
+            and self.active_stratum not in self.hidden_layers
+        ):
             points = self.strata[self.active_stratum].get("roof", [])
             if points:
                 c.create_line([pt(*p) for p in points], fill="#ffce68", width=2, dash=(5, 3))

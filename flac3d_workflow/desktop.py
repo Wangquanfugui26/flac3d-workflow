@@ -20,11 +20,12 @@ from .cases import CASES, OPTIONS, defaults, geometry, prepare, normalize, slope
 from .core.grid import preview
 from .core.strata import plan_for
 from .geology import Geology, read_strata
+from .layer_view import LayerView
 from .monitor import Monitor
 from .motion import read_motion, displaced, folded
 from .inspection import Inspection
 from .publication import Publication
-from .viewport import ViewTools, LAYERS, DASH, read_volume, rgb
+from .viewport import ViewTools, LAYERS, DASH, read_volume, rgb, visible_section
 from .import_view import import_surface
 from .profiles import coordinates
 from .solvers import resolve
@@ -126,7 +127,7 @@ def tool_icon(icon, color):
     return ImageTk.PhotoImage(im.resize((20, 20), Image.Resampling.LANCZOS))
 
 
-class Workbench(Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology):
+class Workbench(LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology):
     def __init__(self, win, base=None, executable=None):
         self.win = win
         win.title("岩土工作台   /   FLAC3D Workflow")
@@ -304,12 +305,17 @@ class Workbench(Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology)
         split.add(right, minsize=660)
         objects = tk.Frame(left, bg="white")
         left.add(objects, height=189, minsize=125, stretch="never")
+        self.sidebar = left
         self.header(objects, "工程对象")
         ttk.Style(self.win).configure("Model.Treeview", rowheight=26, font=(FONT, -13))
         self.tree = ttk.Treeview(
             objects, style="Model.Treeview", show="tree", selectmode="browse", height=5
         )
+        bar = ttk.Scrollbar(objects, command=self.tree.yview)
+        self.tree.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
         self.tree.pack(fill="both", expand=True)
+        self.setup_layer_tree()
         self.icons = {
             k: tool_icon(n, col)
             for k, n, col in [
@@ -436,7 +442,7 @@ class Workbench(Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology)
     def help(self):
         messagebox.showinfo(
             "工作区操作",
-            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、地层与材料或计算条件。\n地层 → 绘制分界线，单击加点，右键完成。双击地层编辑参数。\nF5 启动求解，F6 进行参数敏感性和网格对照。结果菜单可打开以往记录。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。Ctrl+B 保存视角。\n单击锁定单元读数，Esc 解除。右键可布点、切换网格或出图。\n测点模式下单击中剖面布点，勾选对比，点击曲线定位计算步。\n坐标为模型局部坐标。变形倍数仅影响显示。",
+            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、地层与材料或计算条件。\n地层 → 绘制分界线，单击加点，右键完成。双击地层编辑参数。\n单击地层图标切换显隐，右键可隔离、定位或全部显示。\nF5 启动求解，F6 进行参数敏感性和网格对照。结果菜单可打开以往记录。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。Ctrl+B 保存视角。\n单击锁定单元读数，Esc 解除。右键可布点、切换网格或出图。\n测点模式下单击中剖面布点，勾选对比，点击曲线定位计算步。\n坐标为模型局部坐标。变形倍数仅影响显示。",
         )
 
     def refresh_console(self):
@@ -453,6 +459,7 @@ class Workbench(Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology)
             self.form("road", raw=dict(defaults("road"), shape="圆形", name="圆形巷道"))
 
     def focus_node(self, key):
+        self.tree.focus(key)
         self.tree.selection_set(key)
         self.tree.see(key)
 
@@ -460,6 +467,10 @@ class Workbench(Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology)
         if not self.tree.selection() or self.busy:
             return
         key = self.tree.selection()[0]
+        i = self.layer_node(key)
+        if i is not None:
+            self.active_stratum = i
+            key = "rock"
         if key in ("fields", "movie"):
             if self.data is not None:
                 if self.mode != (1 if key == "fields" else 2) or self.selected != "result":
@@ -821,9 +832,10 @@ class Workbench(Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology)
     def rename(self, *_):
         self.dirty = True
         self.tree.item("root", text=self.name.get() or NAMES[self.kind])
-        self.win.title(f"{self.name.get()}    —    岩土工作台 0.11.0")
+        self.win.title(f"{self.name.get()}    —    岩土工作台 0.12.0")
 
     def node_names(self):
+        self.sync_layer_tree()
         road = self.kind == "road"
         title = self.entries["shape"].get() + "巷道" if road else NAMES[self.kind]
         law = self.entries["law"].get() if road else "Mohr-Coulomb"
@@ -836,6 +848,7 @@ class Workbench(Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology)
         )
 
     def changed(self, *_):
+        self.hidden_layers = set()
         if self.kind == "road" and self.name.get() in ("矩形巷道", "圆形巷道"):
             self.name.set(self.entries["shape"].get() + "巷道")
         self.draw_line = self.line_drag = None
@@ -872,6 +885,8 @@ class Workbench(Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology)
         return 0
 
     def set_busy(self, running):
+        if running:
+            self.reset_visibility()
         self.busy = running
         state = "disabled" if running else "normal"
         for b in self.actions:
@@ -903,6 +918,7 @@ class Workbench(Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology)
         self.stop()
         self.mode = mode
         if mode:
+            self.reset_visibility()
             self.draw_line = self.line_drag = None
         if not mode:
             self.pin = None
@@ -1214,6 +1230,8 @@ class Workbench(Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology)
             return
         c.delete("all")
         self.hits = {}
+        self.preview_hits = {}
+        self.legend_hits = {}
         self.cube_hits = {}
         self.pin_item = None
         self.graph()
@@ -1309,15 +1327,16 @@ class Workbench(Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology)
             )
             title += f"    |    {mesh_title}   {len(polys) * 2:,} 单元"
             if self.angle is not None:
-                self.render_solid(p, w, h, None)
+                self.render_solid(p, w, h, None, polys)
             else:
-                fills = (
-                    [self.plan.layers[j].color for j in self.plan.cells(polys)]
-                    if self.plan
-                    else [model] * len(polys)
-                )
-                self.paint(polys * [s, -s] + [x, y], fills)
-                if not road:
+                shown, labels = visible_section(polys, self.plan, self.hidden_layers, self.mesh.get())
+                if labels is not None:
+                    palette = self.preview_colors()
+                    fills = [palette[j] for j in labels]
+                else:
+                    fills = [model] * len(shown)
+                self.paint(shown * [s, -s] + [x, y], fills, materials=labels)
+                if not road and not self.hidden_layers:
                     pts = [pt(*q) for q in p.profile]
                     c.create_line(pts, width=2, fill=ink)
                     for i, (a, b) in enumerate(pts[1:-1], 1):
@@ -1335,6 +1354,8 @@ class Workbench(Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology)
                                 )
                         elif len(pts) <= 15:
                             c.create_text(a, b - 14, text=f"P{i}", fill=ink, font=("Consolas", -12))
+            if self.plan and self.hidden_layers:
+                title = f"几何预览    /    可见 {len(self.strata) - len(self.hidden_layers)} / {len(self.strata)} 层    ·    计算仍包含全部 {len(polys) * 2:,} 个单元"
             self.draw_geology(pt, polys, error)
         if self.angle is None:
             self.markers()

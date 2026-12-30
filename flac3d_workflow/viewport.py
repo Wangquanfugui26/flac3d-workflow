@@ -1,6 +1,7 @@
 """Desktop rendering and field scales. All coordinates are local model metres."""
 
 import json
+from functools import lru_cache
 import math
 from .motion import displaced, projected, STATE
 import re
@@ -9,7 +10,7 @@ from tkinter import colorchooser, ttk
 
 import numpy as np
 
-from .core.grid import extrude, preview
+from .core.grid import extrude
 
 VIEWS = {
     "中剖面": None,
@@ -58,6 +59,37 @@ def rotate(angles):
     a, b = map(math.radians, angles)
     x, y, u, v = math.cos(a), math.sin(a), math.cos(b), math.sin(b)
     return np.array([[x, y, 0], [-y * v, x * v, u], [y * u, -x * u, v]])
+
+
+@lru_cache(maxsize=128)
+def shaded_colors(color):
+    base = rgb(color)
+    return tuple(hex_color(base * (0.68 + 0.48 * t / 32)) for t in range(-32, 33))
+
+
+def visible_section(quads, plan, hidden, edges):
+    """Preserve every interface and X break in the unmeshed fitted preview.
+
+    A fitted column within a layer has straight vertical sides. Its exact
+    boundary is the bottom pair of the first quad plus the top pair of the
+    last. Never combine cells on a result field or across an excavation.
+    """
+    if not plan:
+        return quads, None
+    if plan.fitted and not edges:
+        heights = [layer.rows for layer in plan.layers]
+        rows = quads.reshape(sum(heights), -1, 4, 2)
+        ends = np.cumsum(heights)
+        starts = ends - heights
+        strips = np.concatenate([rows[starts, :, :2], rows[ends - 1, :, 2:]], axis=2)
+        labels = np.repeat(np.arange(len(heights)), rows.shape[1])
+        quads = strips.reshape(-1, 4, 2)
+    else:
+        labels = plan.cells(quads)
+    if hidden:
+        keep = ~np.isin(labels, list(hidden))
+        return quads[keep], labels[keep]
+    return quads, labels
 
 
 def ridges(faces):
@@ -370,14 +402,25 @@ class ViewTools:
                 font=("Consolas", -12),
             )
 
-    def render_solid(self, p, w, h, colors):
-        if not self.mode and self.solid is None:
-            polys = preview(p, self.plan)
-            self.solid, owners = extrude(polys, 2 if isinstance(p, dict) else p.depth, owners=True)
-            self.face_layers = self.plan.cells(polys)[owners] if self.plan else None
+    def render_solid(self, p, w, h, colors, polys=None):
+        edges = self.mesh.get()
+        if not self.mode and (self.solid is None or self.preview_edges != edges):
+            self.preview_edges = edges
+            depth = 2 if isinstance(p, dict) else p.depth
+            # Frame the original solid, even while only a thin layer is visible.
+            extent = polys
+            if self.plan and self.plan.fitted:
+                # All other points are vertically between the bottom and the surface.
+                nx = len(polys) // sum(layer.rows for layer in self.plan.layers)
+                extent = np.concatenate([polys[:nx], polys[-nx:]])
+            front = np.insert(extent.reshape(-1, 2), 1, 0, axis=1)
+            self.preview_extent = np.concatenate((front, front + [0, depth, 0]))
+            polys, labels = visible_section(polys, self.plan, self.hidden_layers, edges)
+            self.solid, owners = extrude(polys, depth, owners=True)
+            self.face_layers = labels[owners] if labels is not None else None
         faces = self.volume["faces"] if self.mode else self.solid
         basis = rotate(self.angle)
-        xyz = faces.reshape(-1, 3)
+        xyz = faces.reshape(-1, 3) if self.mode else self.preview_extent
         base = (xyz.min(0) + xyz.max(0)) / 2
         moved = (
             displaced(self.volume, self.motion, self.frame, self.magnification) if self.mode else faces
@@ -390,13 +433,8 @@ class ViewTools:
         if colors is None:
             n = normal[ids]
             light = (n / np.linalg.norm(n, axis=1)[:, None]) @ [-0.32, 0.56, 0.76]
-            palette = [l.color for l in self.plan.layers] if self.plan else [self.colors[1]]
-            shades = np.array(
-                [
-                    [hex_color(rgb(color) * (0.68 + 0.48 * t / 32)) for t in range(-32, 33)]
-                    for color in palette
-                ]
-            )
+            palette = self.preview_colors() if self.plan else [self.colors[1]]
+            shades = np.asarray([shaded_colors(color) for color in palette])
             fills = shades[
                 self.face_layers[ids] if self.plan else 0, 32 + np.rint(light * 32).astype(int)
             ]
@@ -405,7 +443,7 @@ class ViewTools:
         if self.last_faces is not faces:
             self.ridges = ridges(faces)
             self.last_faces = faces
-        self.paint(xy, fills, ids)
+        self.paint(xy, fills, ids, None if self.mode or not self.plan else self.face_layers[ids])
         self.view_cube(w, h, basis)
         c = self.canvas
         for (dx, dy, _), k, col in zip(basis.T, "XYZ", ("#e46244", "#20a166", "#3890ea")):
@@ -414,7 +452,7 @@ class ViewTools:
             c.create_line(56, h - 56, 56 + dx * 31, h - 56 - dy * 31, width=2, arrow="last", fill=col)
             c.create_text(56 + dx * 42, h - 56 - dy * 42, text=k, fill=col)
 
-    def paint(self, polys, colors, ids=None):
+    def paint(self, polys, colors, ids=None, materials=None):
         edge = self.mesh.get()
         for i, (poly, color) in enumerate(zip(polys.reshape(-1, 8).tolist(), colors)):
             item = self.canvas.create_polygon(poly, fill=color, outline="#425769" if edge else color)
@@ -423,6 +461,8 @@ class ViewTools:
                 self.hits[item] = idx
                 if self.pin == idx:
                     self.pin_item = item
+            elif materials is not None:
+                self.preview_hits[item] = int(materials[i])
             if ids is not None and not edge:
                 for j in self.ridges.get(ids[i], ()):
                     self.canvas.create_line(

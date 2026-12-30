@@ -183,6 +183,12 @@ class Inspection:
         if self.busy:
             return
         menu = tk.Menu(self.canvas, tearoff=False)
+        layer = self.layer_at(e.x, e.y)
+        if layer is not None and not self.picking:
+            self.layer_commands(menu, layer)
+            menu.add_separator()
+        elif self.hidden_layers and not self.mode:
+            menu.add_command(label="全部显示", command=lambda: self.layer_action("all"))
         idx, item = self.hit_cell(e.x, e.y)
         if idx is not None:
 

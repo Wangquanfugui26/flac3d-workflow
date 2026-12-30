@@ -67,6 +67,7 @@ class Monitor:
         self.picking = not self.picking
         self.mark(self.probe_btn, self.picking)
         if self.picking:
+            self.reset_visibility()
             self.stop()
             self.change_view("中剖面")
             self.log.pack_forget()

@@ -1,6 +1,8 @@
 # flac3d-workflow
 
-**[Desktop workbench 0.11.0](docs/desktop.md)** · Run `flac3d-desktop` after installation. Import a surface profile or use the benched slope, rectangular or circular roadway examples. Edit bench heights, face angles and berm widths individually and see the overall slope angle. Inspect cells in 3D, replay recorded nodal motion, compare probes and export figures or animations. Install with `python -m pip install ".[video]"` for optional MP4 encoding. The UI is in Chinese.
+**[Desktop workbench 0.12.0](docs/desktop.md)** · Run `flac3d-desktop` after installation. Import a surface profile or use the benched slope, rectangular or circular roadway examples. Edit bench heights, face angles and berm widths individually and see the overall slope angle. Inspect cells in 3D, replay recorded nodal motion, compare probes and export figures or animations. Install with `python -m pip install ".[video]"` for optional MP4 encoding. The UI is in Chinese.
+
+**Layer explorer** · Pick a layer in the object tree, section or 3D geometry. Click its color swatch to toggle visibility. With the layer selected in the tree, press I to isolate it, F to frame it and A to show all layers. The solver always receives the complete model.
 
 **Two-direction mesh study** · Cross three horizontal grids with three layer row counts. Explore all nine grids in the desktop matrix, or run `python examples/verify_joint.py` to check [45 solver results](examples/joint_grid.csv) offline. Press Ctrl+B to save a section or 3D camera locally and restore it from the View menu across fields.
 
