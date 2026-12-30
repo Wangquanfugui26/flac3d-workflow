@@ -1,10 +1,17 @@
-"""Native thickness clipping controls for verified result meshes."""
+"""Native axis-aligned clipping controls for verified result meshes."""
 
 import math
 import tkinter as tk
 from tkinter import ttk
 
-from .core.section import cut_y
+from .core.section import cut_axis
+
+SIDES = {
+    "X": ("保留右侧 +X", "保留左侧 −X"),
+    "Y": ("保留后侧 +Y", "保留前侧 −Y"),
+    "Z": ("保留上方 +Z", "保留下方 −Z"),
+}
+ANGLES = {"X": ((-65, 17), (65, 17)), "Y": ((30, 24), (150, 24)), "Z": ((25, -57), (25, 57))}
 
 
 class CutView:
@@ -25,10 +32,13 @@ class CutView:
             b.pack(side="left", padx=3)
             return b
 
-        label("Y 向剖切", 8)
-        self.cut_side = ttk.Combobox(
-            bar, state="readonly", width=14, values=("保留后侧 +Y", "保留前侧 −Y")
+        self.cut_axis = ttk.Combobox(
+            bar, state="readonly", width=9, values=tuple(f"{axis} 向剖切" for axis in SIDES)
         )
+        self.cut_axis.current(1)
+        self.cut_axis.pack(side="left", padx=4)
+        self.cut_axis.bind("<<ComboboxSelected>>", self.switch_axis)
+        self.cut_side = ttk.Combobox(bar, state="readonly", width=13, values=SIDES["Y"])
         self.cut_side.current(0)
         self.cut_side.pack(side="left", padx=4, pady=4)
         self.cut_side.bind("<<ComboboxSelected>>", lambda e: self.apply_cut(orient=True))
@@ -47,8 +57,22 @@ class CutView:
         )
         self.cut_slider.set(50)
         self.cut_slider.pack(side="left", fill="x", expand=True, padx=5)
+        ttk.Button(bar, text="正对切面", width=9, command=self.face_cut).pack(side="left", padx=3)
         ttk.Button(bar, text="中面", width=6, command=self.center_cut).pack(side="left", padx=3)
         ttk.Button(bar, text="完整模型", width=10, command=self.toggle_cut).pack(side="left", padx=5)
+
+    def switch_axis(self, event=None):
+        side = self.cut_side.current()
+        self.cut_side.configure(values=SIDES[self.cut_axis.get()[0]])
+        self.cut_side.current(side)
+        self.apply_cut(orient=True)
+
+    def face_cut(self):
+        self.apply_cut()
+        if self.cut_source is None:
+            return
+        views = {"X": ("左视 −X", "右视 +X"), "Y": ("正视 −Y", "背视 +Y"), "Z": ("仰视 −Z", "俯视 +Z")}
+        self.change_view(views[self.volume["cut_axis"]][self.cut_side.current()])
 
     def center_cut(self):
         self.cut_slider.set(50)
@@ -94,17 +118,16 @@ class CutView:
         if self.angle is None:
             self.change_view("轴测")
         self.open_cut(50, True, orient=True)
-        self.status.configure(
-            text="原坐标剖切    ·    单元量取保留侧，位移沿厚度插值    ·    Ctrl+B 保存视角    ·    F7 恢复"
-        )
 
-    def open_cut(self, percent, high, *, orient=False):
+    def open_cut(self, percent, high, *, axis="Y", orient=False):
         """Restore a plane using the current result, never cached faces or cell IDs."""
         self.cancel_cut_tick()
         if self.cut_source is None:
             self.cut_source = self.volume
             self.cut_label.set("关闭剖切  F7")
             self.cut_bar.pack(side="top", fill="x", before=self.canvas)
+        self.cut_axis.current("XYZ".index(axis))
+        self.cut_side.configure(values=SIDES[axis])
         self.cut_side.current(0 if high else 1)
         self.cut_slider.set(percent)
         self.apply_cut(orient=orient)
@@ -117,19 +140,38 @@ class CutView:
             self.reset_cut()
             return
         high = self.cut_side.current() == 0
-        lo, mid, hi = self.motion["levels"]
+        axis = self.cut_axis.get()[0]
+        dim = "XYZ".index(axis)
+        coords = self.cut_source["faces"][:, :, dim]
+        lo, hi = coords.min(), coords.max()
         percent = self.cut_slider.get()
-        y = mid if percent == 50 else lo + (hi - lo) * (percent / 100)
+        value = float(lo + (hi - lo) * (percent / 100))
+        if axis == "Y" and percent == 50:
+            value = float(self.motion["levels"][1])
         yaw, pitch = map(math.radians, self.angle)
-        turn = orient and math.cos(yaw) * math.cos(pitch) * (1 if high else -1) < 0.05
+        look = (math.sin(yaw) * math.cos(pitch), -math.cos(yaw) * math.cos(pitch), math.sin(pitch))
+        turn = orient and look[dim] * (-1 if high else 1) < 0.35
         if turn:
-            self.angle = (30 if high else 150, 24)
-            self.view.set("轴测" if high else "自由旋转")
-        if self.volume.get("cut_y") == y and self.volume.get("keep_high") == high:
+            self.angle = ANGLES[axis][0 if high else 1]
+            self.view.set("轴测" if self.angle == (30, 24) else "自由旋转")
+        if (
+            self.volume.get("cut_axis") == axis
+            and self.volume.get("cut_at") == value
+            and self.volume.get("keep_high") == high
+        ):
             if turn:
                 self.draw()
             return
         self.pin = self.pin_item = None
-        self.volume = cut_y(self.motion, y, high)
-        self.cut_position.configure(text=f"{y:.3f} m   {percent}%")
+        try:
+            self.volume = cut_axis(self.motion, axis, value, high)
+        except ValueError as exc:
+            self.reset_cut()
+            self.draw()
+            self.status.configure(text=f"无法剖切，已恢复完整模型    ·    {exc}")
+            return
+        self.cut_position.configure(text=f"{value:.3f} m   {percent}%")
+        self.status.configure(
+            text="原坐标剖切    ·    单元量取保留侧，位移沿单元边插值    ·    Ctrl+B 保存视角    ·    F7 恢复"
+        )
         self.draw()

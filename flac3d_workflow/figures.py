@@ -57,9 +57,10 @@ def caption(spec, frame):
     else:
         case = "开挖卸荷" if road else f"固定折减 {stats['factor']:g}"
         text = f"{case}   /   计算步 {spec.data['steps'][frame]:04d}"
-    if getattr(spec, "angle", None) is not None and "cut_y" in spec.volume:
-        side = "+Y" if spec.volume["keep_high"] else "−Y"
-        text += f"   /   剖切 Y = {spec.volume['cut_y']:.3f} m   保留 {side}"
+    if getattr(spec, "angle", None) is not None and "cut_axis" in spec.volume:
+        axis = spec.volume["cut_axis"]
+        side = ("+" if spec.volume["keep_high"] else "−") + axis
+        text += f"   /   剖切 {axis} = {spec.volume['cut_at']:.3f} m   保留 {side}"
     scale = f"变形 ×{spec.scale:g}" if spec.scale else "原形"
     if spec.vectors and spec.angle is None:
         scale += f"   ·   矢量 ×{spec.scale or 1:g}"
@@ -123,7 +124,7 @@ def plot_map(fig, spec, frame, fonts):
     polys = displaced(fields, spec.motion, frame, spec.scale)
     if solid:
         basis = rotate(spec.angle)
-        pts, _, ids = projected(polys, basis)
+        pts, _, ids = projected(polys, basis, fields.get("counts"))
         polys = pts[ids, :, :2]
         colors = colors[ids]
         base = (fields["faces"] @ basis.T)[:, :, :2]
@@ -264,7 +265,7 @@ def figure(spec, dpi, frame, chart=False):
         ax = plot_map(fig, spec, frame, fonts)
         scene = "中剖面"
         if spec.angle is not None:
-            scene = "三维剖切" if "cut_y" in spec.volume else "三维外表面"
+            scene = "三维剖切" if "cut_axis" in spec.volume else "三维外表面"
         label = LAYERS[spec.layer] + "   ·   " + scene
         info = caption(spec, frame)
     fig.text(

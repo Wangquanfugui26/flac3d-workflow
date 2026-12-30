@@ -110,11 +110,17 @@ def arrows(data, motion, frame, scale):
     return points[keep], delta
 
 
-def projected(faces, basis):
+def projected(faces, basis, counts=None):
     pts = faces @ basis.T
     normal = np.cross(pts[:, 1] - pts[:, 0], pts[:, 2] - pts[:, 0])
     ids = np.flatnonzero(normal[:, 2] > 1e-9)
-    ids = ids[np.argsort(pts[ids, :, 2].mean(axis=1))]
+    depth = pts[ids, :, 2]
+    if counts is None:
+        mean = depth.mean(axis=1)
+    else:
+        size = counts[ids]
+        mean = (depth.sum(axis=1) - depth[:, -1] * (depth.shape[1] - size)) / size
+    ids = ids[np.argsort(mean)]
     return pts, normal, ids
 
 

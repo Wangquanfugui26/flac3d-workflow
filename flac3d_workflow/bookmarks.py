@@ -35,7 +35,7 @@ def valid_cut(cut):
         return False
     box = cut["bounds"]
     return (
-        cut["axis"] == "Y"
+        cut["axis"] in ("X", "Y", "Z")
         and type(cut["percent"]) is int
         and 1 <= cut["percent"] <= 99
         and type(cut["keep_high"]) is bool
@@ -50,10 +50,11 @@ def valid_cut(cut):
 
 
 def cut_description(cut):
-    lo, hi = (corner[1] for corner in cut["bounds"])
-    y = lo + (hi - lo) * (cut["percent"] / 100)
-    side = "+Y" if cut["keep_high"] else "−Y"
-    return f"Y = {y:.3f} m   {cut['percent']}%   保留 {side}"
+    axis = cut["axis"]
+    lo, hi = (corner["XYZ".index(axis)] for corner in cut["bounds"])
+    position = lo + (hi - lo) * (cut["percent"] / 100)
+    side = ("+" if cut["keep_high"] else "−") + axis
+    return f"{axis} = {position:.3f} m   {cut['percent']}%   保留 {side}"
 
 
 def same_bounds(box, other):
@@ -158,8 +159,10 @@ class Bookmarks:
         if self.cut_source is not None and include_cut:
             # A slider event may still be waiting for its coalesced redraw.
             self.apply_cut()
+            if self.cut_source is None:
+                return
             cut = dict(
-                axis="Y",
+                axis=self.volume["cut_axis"],
                 percent=self.cut_slider.get(),
                 keep_high=self.volume["keep_high"],
                 bounds=bounds(self.cut_source),
@@ -264,8 +267,10 @@ class Bookmarks:
         self.zoom = saved["zoom"]
         self.pan = [0, 0]
         if cut:
-            self.open_cut(cut["percent"], cut["keep_high"])
+            self.open_cut(cut["percent"], cut["keep_high"], axis=cut["axis"])
         # Packing the controls changes the canvas height and therefore scale.
+        if cut and self.cut_source is None:
+            return
         self.win.update_idletasks()
         self.draw()
         self.pan = [v * self.scale for v in saved["offset"]]

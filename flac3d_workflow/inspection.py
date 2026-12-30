@@ -165,6 +165,8 @@ class Inspection:
                 ]
             )
             nodes = fields["nodes"][i]
+            if "counts" in fields:
+                nodes = nodes[: fields["counts"][i]]
             ux, _, uz = fields.get("point_disp", self.motion["disp"])[t, nodes].mean(0) * 1000
             lines.append(f"X / Z    {ux:.5g} / {uz:.5g} mm")
             lines.append(f"竖向应力    {fields['stress'][t, i]:.5g} MPa")

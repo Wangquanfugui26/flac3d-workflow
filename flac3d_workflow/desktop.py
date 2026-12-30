@@ -851,7 +851,7 @@ class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, P
     def rename(self, *_):
         self.dirty = True
         self.tree.item("root", text=self.name.get() or NAMES[self.kind])
-        self.win.title(f"{self.name.get()}    —    岩土工作台 0.15.0")
+        self.win.title(f"{self.name.get()}    —    岩土工作台 0.16.0")
 
     def node_names(self):
         self.sync_layer_tree()
@@ -1444,7 +1444,7 @@ class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, P
         self.legend(w, h, key)
         scene = "外表面" if solid else "中剖面"
         if solid and self.cut_source is not None:
-            scene = f"剖切 Y = {self.volume['cut_y']:.3f} m"
+            scene = f"剖切 {self.volume['cut_axis']} = {self.volume['cut_at']:.3f} m"
         badge = f"变形 ×{self.magnification:g}" if self.magnification else "原形"
         if self.magnification and folded(
             data["xy"], displaced(data, self.motion, self.frame, self.magnification)

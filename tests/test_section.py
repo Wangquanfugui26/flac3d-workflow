@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from flac3d_workflow.core.section import SIDES, cut_ranges, cut_y, validate_bricks
+from flac3d_workflow.core.section import SIDES, cut_axis, cut_ranges, cut_y, validate_bricks
 from flac3d_workflow.motion import displaced, read_motion
 from flac3d_workflow.viewport import field_colors, RAMPS
 
@@ -44,7 +44,7 @@ def bricks():
 
 def assert_closed(result):
     q = result["nodes"]
-    edges = Counter(zip(q.ravel(), np.roll(q, -1, axis=1).ravel()))
+    edges = Counter((a, b) for a, b in zip(q.ravel(), np.roll(q, -1, axis=1).ravel()) if a != b)
     assert all(n == 1 and edges[b, a] == 1 for (a, b), n in edges.items())
 
 
@@ -75,6 +75,52 @@ def test_cut_fields_and_boundary(bricks, y, high):
         pair = result["source_nodes"][node] - 10
         lo, hi = m["xyz"][pair, 1]
         assert lo + (hi - lo) * result["weight"][node] == pytest.approx(y)
+
+
+@pytest.mark.parametrize("axis", ["X", "Z"])
+@pytest.mark.parametrize("high", [True, False])
+@pytest.mark.parametrize("at", [0.5, 1.0, 1.5])
+def test_oblique_brick_clipping(bricks, axis, high, at):
+    m = bricks
+    m["xyz"][:, [0, 2]] = np.tile([[0, 1], [1, 0], [2, 1], [1, 2]], (3, 1))
+    m["disp"][:, :, 0] = m["xyz"][:, 0] * 0.003
+    m["disp"][:, :, 2] += m["xyz"][:, 2] * 0.002
+    before = m["disp"].copy()
+    result = cut_axis(m, axis, at, high)
+    assert_closed(result)
+    dim = "XYZ".index(axis)
+    start = result["cap_start"]
+    caps = result["faces"][start:, :4]
+    np.testing.assert_array_equal(result["ids"][start:], [101, 205])
+    np.testing.assert_array_equal(result["material"][start:], [1, 3])
+    np.testing.assert_array_equal(result["stress"][:, start:], m["szz"])
+    np.testing.assert_allclose(caps[:, :, dim], at)
+    np.testing.assert_allclose(np.ptp(caps[:, :, 2 - dim], axis=1), 2 * min(at, 2 - at))
+    normal = np.cross(caps[:, 1] - caps[:, 0], caps[:, 2] - caps[:, 0])
+    assert np.all(normal[:, dim] * (-1 if high else 1) > 0)
+    sizes = result["counts"]
+    assert set(sizes) == {4, 5 if (high and at < 1) or (not high and at > 1) else 3}
+    for i, n in enumerate(sizes):
+        face = result["faces"][i, :n]
+        nodes = result["nodes"][i, :n]
+        assert len(set(nodes)) == n
+        np.testing.assert_allclose(result["centers"][i], face.mean(axis=0))
+        expected = face[:, 0] * 0.003
+        uz = face[:, 1] * 0.006 + face[:, 2] * 0.002
+        np.testing.assert_allclose(result["point_disp"][5, nodes, 0], expected)
+        np.testing.assert_allclose(result["values"][5, i, 0], np.hypot(expected, uz).mean() * 1000)
+        np.testing.assert_allclose(result["values"][5, i, 3], uz.mean() * 1000)
+    np.testing.assert_array_equal(m["disp"], before)
+
+
+def test_plane_bounds(bricks):
+    for axis, pos in (("Q", 0.3), ("X", 0), ("Z", 1), ("Z", float("nan"))):
+        with pytest.raises(ValueError):
+            cut_axis(bricks, axis, pos)
+    for high in (True, False):
+        result = cut_axis(bricks, "Y", 1, high)
+        assert result["cut_y"] == result["cut_at"] == 1
+        assert result["cut_axis"] == "Y"
 
 
 def test_cut_limits(bricks):
@@ -196,3 +242,30 @@ def test_native_cut(window, tmp_path):
     app.load(app.folder)
     root.update()
     assert app.mode == 1 and app.cut_source is None and not errors
+
+    # A plane through the opening must leave a gap along its full thickness.
+    app.toggle_cut()
+    app.mesh.set(True)
+    for axis, span in (("X", 4), ("Z", 8)):
+        app.cut_axis.current("XYZ".index(axis))
+        app.cut_axis.event_generate("<<ComboboxSelected>>")
+        root.update()
+        for side in (0, 1):
+            app.cut_side.current(side)
+            app.cut_side.event_generate("<<ComboboxSelected>>")
+            root.update()
+            fields = app.volume
+            assert fields["cut_axis"] == axis and fields["cut_at"] == 20
+            assert fields["keep_high"] == (side == 0)
+            assert_closed(fields)
+            cap = fields["faces"][fields["cap_start"] :, :4]
+            area = np.linalg.norm(np.cross(cap[:, 1] - cap[:, 0], cap[:, 2] - cap[:, 0]), axis=1).sum()
+            assert area == pytest.approx((40 - span) * 2)
+            assert any(i >= fields["cap_start"] for i in app.hits.values())
+            app.save_camera(f"{axis}{side}")
+    app.change_view("中剖面")
+    app.restore_camera("X0")
+    root.update()
+    assert app.cut_axis.current() == 0 and app.cut_side.current() == 0
+    assert "剖切 X = 20.000 m" in caption(app.capture(), -1)
+    assert not errors

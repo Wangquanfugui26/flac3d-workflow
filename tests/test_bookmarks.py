@@ -78,12 +78,14 @@ def test_cut_record_limits(tmp_path):
     path.write_text(json.dumps(both), encoding="utf8")
     assert read_views(path) == both
     assert cut_description(cut) == "Y = 3.000 m   25%   保留 −Y"
+    assert cut_description(dict(cut, axis="X")) == "X = 0.750 m   25%   保留 −X"
+    assert cut_description(dict(cut, axis="Z")) == "Z = -1.500 m   25%   保留 −Z"
     assert same_bounds(box, [[-1, 2, -3], [6, 6, 3 + 1e-9]])
     assert not same_bounds(box, [[-1, 0, -3], [6, 4, 3]])
     for invalid in (
         None,
         {},
-        dict(cut, axis="Z"),
+        dict(cut, axis="A"),
         dict(cut, percent=0),
         dict(cut, percent=100),
         dict(cut, percent=True),

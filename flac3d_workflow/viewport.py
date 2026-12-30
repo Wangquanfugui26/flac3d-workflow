@@ -100,8 +100,10 @@ def ridges(faces):
     pending = {}
     out = {}
     for i, quad in enumerate(faces.tolist()):
-        for j in range(4):
+        for j in range(len(quad)):
             a, b = tuple(quad[j - 1]), tuple(quad[j])
+            if a == b:
+                continue  # Repeated terminal vertex in a clipped polygon.
             other = pending.pop((b, a), None)
             if other is None:
                 pending[a, b] = i, j
@@ -436,7 +438,9 @@ class ViewTools:
         moved = (
             displaced(self.volume, self.motion, self.frame, self.magnification) if self.mode else faces
         )
-        pts, normal, ids = projected(moved - base, basis)
+        pts, normal, ids = projected(
+            moved - base, basis, self.volume.get("counts") if self.mode else None
+        )
         span = np.ptp(xyz @ basis.T, axis=0)
         rw = w - (115 if self.mode else 0)
         s = self.scale = min((rw - 95) / max(span[0], 0.01), (h - 138) / max(span[1], 0.01)) * self.zoom
@@ -492,7 +496,7 @@ class ViewTools:
         if edge and len(polys) >= MIN_FACES:
             self.paint_mesh(polys, colors, ids, materials)
             return
-        for i, (poly, color) in enumerate(zip(polys.reshape(-1, 8).tolist(), colors)):
+        for i, (poly, color) in enumerate(zip(polys.reshape(-1, polys.shape[1] * 2).tolist(), colors)):
             item = self.canvas.create_polygon(
                 poly, fill=color, outline=self.mesh_color if edge else color
             )

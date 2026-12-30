@@ -1,10 +1,10 @@
 # flac3d-workflow
 
-**[Desktop workbench 0.15.0](docs/desktop.md)** · Run `flac3d-desktop` after installation. Import a surface profile or use the benched slope, rectangular or circular roadway examples. Edit bench heights, face angles and berm widths individually and see the overall slope angle. Inspect cells in 3D, replay recorded nodal motion, compare probes and export figures or animations. Install with `python -m pip install ".[video]"` for optional MP4 encoding. The UI is in Chinese.
+**[Desktop workbench 0.16.0](docs/desktop.md)** · Run `flac3d-desktop` after installation. Import a surface profile or use the benched slope, rectangular or circular roadway examples. Edit bench heights, face angles and berm widths individually and see the overall slope angle. Inspect cells in 3D, replay recorded nodal motion, compare probes and export figures or animations. Install with `python -m pip install ".[video]"` for optional MP4 encoding. The UI is in Chinese.
 
-**[Section bookmarks](docs/desktop.md#保存和恢复剖切视角)** · Use Ctrl+B during a Y cut to save the camera, plane position and retained side. Reopen a result or switch to a case with matching local bounds, then recall the bookmark. Cell IDs and readings come from the active case. Clear the checkbox to save only the camera.
+**[Section bookmarks](docs/desktop.md#保存和恢复剖切视角)** · Use Ctrl+B during a section cut to save the camera, plane position and retained side. Reopen a result or switch to a case with matching local bounds, then recall the bookmark. Cell IDs and readings come from the active case. Clear the checkbox to save only the camera.
 
-**[3D section cuts](docs/desktop.md#三维剖切)** · Press F7 on a newly calculated result or replay. Slide the cut along Y and choose which side to retain. Pick a face to inspect its source cell. The current implementation supports two rows of extruded bricks. Zone fields use the retained cell and nodal motion is interpolated along the thickness. [Offline checks](examples/verify_cuts.py).
+**[3D section cuts](docs/desktop.md#三维剖切)** · Press F7 on a newly calculated result or replay. Slide the plane along X, Y or Z, choose which side to retain and align the camera with the cut. Pick a face to inspect its source cell. The current implementation supports two rows of extruded bricks. Zone fields use the retained cell and nodal motion is interpolated along intersected edges. [Check X/Z cuts](examples/verify_planes.py) or [check Y cuts](examples/verify_cuts.py).
 
 **Dense mesh navigation** · Keep mesh edges visible when rotating or panning sections and 3D views. Dense meshes share a pixel buffer for display and face picking. Set the edge color independently of the background grid. [Benchmark and verification](docs/verification-0.13.md).
 

@@ -1,4 +1,4 @@
-"""Single-image display and pixel picking for dense, outlined quad meshes."""
+"""Single-image display and pixel picking for dense, outlined polygon meshes."""
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -9,7 +9,7 @@ DEFAULT_EDGE = "#425769"
 
 
 class MeshFrame:
-    """Use the same projected quads and draw order for display and picking.
+    """Use the same projected polygons and draw order for display and picking.
 
     A nonzero pixel encodes its one-based face slot. Edge pixels add the
     face count so that a shared edge resolves to the last face drawn.
@@ -17,7 +17,7 @@ class MeshFrame:
     """
 
     def __init__(self, size, quads):
-        self.quads = quads.reshape(-1, 8)
+        self.quads = quads.reshape(len(quads), -1)
         self.count = len(quads)
         self.buffer = Image.new("I", size, 0)
         draw = ImageDraw.Draw(self.buffer)
