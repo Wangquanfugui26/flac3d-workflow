@@ -93,15 +93,21 @@ class CutView:
             self.show(1)
         if self.angle is None:
             self.change_view("轴测")
-        self.cut_source = self.volume
-        self.cut_side.current(0)
-        self.cut_slider.set(50)
-        self.cut_label.set("关闭剖切  F7")
-        self.cut_bar.pack(side="top", fill="x", before=self.canvas)
-        self.apply_cut(orient=True)
+        self.open_cut(50, True, orient=True)
         self.status.configure(
-            text="剖切位置按原始坐标定义    ·    单元量取保留侧，位移沿厚度插值    ·    F7 恢复"
+            text="原坐标剖切    ·    单元量取保留侧，位移沿厚度插值    ·    Ctrl+B 保存视角    ·    F7 恢复"
         )
+
+    def open_cut(self, percent, high, *, orient=False):
+        """Restore a plane using the current result, never cached faces or cell IDs."""
+        self.cancel_cut_tick()
+        if self.cut_source is None:
+            self.cut_source = self.volume
+            self.cut_label.set("关闭剖切  F7")
+            self.cut_bar.pack(side="top", fill="x", before=self.canvas)
+        self.cut_side.current(0 if high else 1)
+        self.cut_slider.set(percent)
+        self.apply_cut(orient=orient)
 
     def apply_cut(self, orient=False):
         self.cancel_cut_tick()
