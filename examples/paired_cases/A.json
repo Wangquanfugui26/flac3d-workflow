@@ -1,0 +1,112 @@
+{
+  "kind": "road",
+  "params": {
+    "width": 8.0,
+    "height": 4.0,
+    "pressure": 2.1,
+    "ratio": 0.6,
+    "tension": 0.5,
+    "density": 2500.0,
+    "young": 5000.0,
+    "poisson": 0.25,
+    "cohesion": 2000.0,
+    "friction": 35.0,
+    "dilation": 0.0,
+    "name": "对比工况 A",
+    "density_level": "标准",
+    "probes": [
+      [
+        20.5,
+        22.5
+      ]
+    ],
+    "fit_layers": false,
+    "strata": [
+      {
+        "name": "底板砂岩",
+        "law": "Mohr-Coulomb",
+        "color": "#647b92",
+        "rows": 4,
+        "roof": [
+          [
+            0,
+            16
+          ],
+          [
+            40,
+            16
+          ]
+        ],
+        "density": 2500,
+        "young": 7000,
+        "poisson": 0.25,
+        "cohesion": 2000,
+        "friction": 35,
+        "tension": 0.5,
+        "dilation": 0
+      },
+      {
+        "name": "泥岩",
+        "law": "Mohr-Coulomb",
+        "color": "#739b9b",
+        "rows": 4,
+        "roof": [
+          [
+            0,
+            23
+          ],
+          [
+            40,
+            23
+          ]
+        ],
+        "density": 2500,
+        "young": 3600,
+        "poisson": 0.25,
+        "cohesion": 1500,
+        "friction": 35,
+        "tension": 0.5,
+        "dilation": 0
+      },
+      {
+        "name": "顶板砂岩",
+        "law": "弹性",
+        "color": "#c89d65",
+        "rows": 4,
+        "roof": [
+          [
+            0,
+            30
+          ],
+          [
+            40,
+            30
+          ]
+        ],
+        "density": 2500,
+        "young": 8000,
+        "poisson": 0.25,
+        "cohesion": 2000,
+        "friction": 35,
+        "tension": 0.5,
+        "dilation": 0
+      },
+      {
+        "name": "上覆岩层",
+        "law": "Drucker-Prager",
+        "color": "#b88053",
+        "rows": 4,
+        "roof": [],
+        "density": 2500,
+        "young": 5000,
+        "poisson": 0.25,
+        "cohesion": 2000,
+        "friction": 35,
+        "tension": 0.5,
+        "dilation": 0
+      }
+    ],
+    "shape": "矩形",
+    "law": "Mohr-Coulomb"
+  }
+}

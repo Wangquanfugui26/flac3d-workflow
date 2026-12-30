@@ -167,6 +167,7 @@ class Workbench(
             ("<F6>", self.open_study),
             ("<F7>", self.toggle_cut),
             ("<F8>", self.compare_result),
+            ("<F9>", self.open_pair_report),
             ("<Control-z>", self.layer_history),
             ("<Control-y>", lambda: self.layer_history(True)),
             ("<Home>", self.fit),
@@ -243,6 +244,7 @@ class Workbench(
                 ("三维模型", self.open_3d, ""),
                 ("三维剖切", self.toggle_cut, "F7"),
                 ("工况对比 / 切换 A、B", self.compare_result, "F8"),
+                ("对比报告…", self.open_pair_report, "F9"),
                 ("科研出图与动画…", self.export_dialog, ""),
             ],
         )
@@ -466,7 +468,7 @@ class Workbench(
     def help(self):
         messagebox.showinfo(
             "工作区操作",
-            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、地层与材料或计算条件。\n地层 → 绘制分界线，单击加点，右键完成。双击地层编辑参数。\n单击地层图标切换显隐，右键可隔离、定位或全部显示。\nF5 启动求解，F6 进行参数敏感性和网格对照。F7 开关三维剖切，F8 对比工况。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。Ctrl+B 保存视角，可一并保存剖切。\n单击锁定单元读数，Esc 解除。右键可布点、切换网格或出图。\n测点模式下单击中剖面布点，勾选对比，点击曲线定位计算步。\n坐标为模型局部坐标。变形倍数仅影响显示。",
+            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、地层与材料或计算条件。\n地层 → 绘制分界线，单击加点，右键完成。双击地层编辑参数。\n单击地层图标切换显隐，右键可隔离、定位或全部显示。\nF5 启动求解，F6 进行参数敏感性和网格对照。F7 开关三维剖切，F8 对比工况，F9 打开对比报告。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。Ctrl+B 保存视角，可一并保存剖切。\n单击锁定单元读数，Esc 解除。右键可布点、切换网格或出图。\n测点模式下单击中剖面布点，勾选对比，点击曲线定位计算步。\n坐标为模型局部坐标。变形倍数仅影响显示。",
         )
 
     def refresh_console(self):
@@ -862,7 +864,7 @@ class Workbench(
     def rename(self, *_):
         self.dirty = True
         self.tree.item("root", text=self.name.get() or NAMES[self.kind])
-        self.win.title(f"{self.name.get()}    —    岩土工作台 0.18.0")
+        self.win.title(f"{self.name.get()}    —    岩土工作台 0.19.0")
 
     def node_names(self):
         self.sync_layer_tree()
@@ -1025,8 +1027,13 @@ class Workbench(
             side="right", padx=5, pady=2
         )
 
-        ttk.Button(self.prop, textvariable=self.compare_label, command=self.compare_result).pack(
-            fill="x", padx=5, pady=(0, 2)
+        compare = row(self.prop)
+        if self.pair:
+            ttk.Button(compare, text="对比报告  F9", command=self.open_pair_report).pack(
+                side="right", padx=5
+            )
+        ttk.Button(compare, textvariable=self.compare_label, command=self.compare_result).pack(
+            side="left", expand=True, fill="x", padx=5, pady=(0, 2)
         )
         self.inspector()
 

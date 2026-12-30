@@ -73,6 +73,23 @@ class ComparisonView:
             side="right", padx=4
         )
 
+    def open_pair_report(self):
+        from .pair_report_view import ReportWindow
+        from .pair_report import PairReport
+
+        if self.busy:
+            return
+        if not self.pair:
+            self.status.configure(text="请先按 F8 配对两份计算结果，再按 F9 查看报告")
+            return
+        self.stop()
+        try:
+            report = PairReport(self.pair, self.frame)
+        except (TypeError, ValueError, KeyError, IndexError) as exc:
+            self.status.configure(text="无法生成对比报告    ·    " + str(exc)[:120], fg="#a52c1d")
+            return
+        return ReportWindow(self.win, report, self.capture() if self.pair.probes else None)
+
     def pair_letter(self):
         return "AB"[self.active_case]
 
@@ -196,6 +213,7 @@ class ComparisonView:
         self.sync_points()
         self.compare_label.set("工况对比…    F8")
         if redraw:
+            self.editor_result()
             self.draw()
             self.status.configure(
                 text="已结束对比，保留当前工况    /    " + self.folder.name, fg="#00796e"

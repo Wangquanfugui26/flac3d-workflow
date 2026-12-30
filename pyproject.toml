@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flac3d-workflow"
-version = "0.18.0"
+version = "0.19.0"
 description = "FLAC3D automated workflow framework — parametric modeling, batch solving, result extraction, and reporting for geotechnical engineering"
 readme = "README.md"
 license = {text = "Apache-2.0"}

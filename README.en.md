@@ -1,6 +1,8 @@
 # flac3d-workflow
 
-**[Desktop workbench 0.18.0](docs/desktop.md)** · Run `flac3d-desktop` after installation. Import a surface profile or use the benched slope, rectangular or circular roadway examples. Edit bench heights, face angles and berm widths individually and see the overall slope angle. Inspect cells in 3D, replay recorded nodal motion, compare probes and export figures or animations. Install with `python -m pip install ".[video]"` for optional MP4 encoding. The UI is in Chinese.
+**[Desktop workbench 0.19.0](docs/desktop.md)** · Run `flac3d-desktop` after installation. Import a surface profile or use the benched slope, rectangular or circular roadway examples. Edit bench heights, face angles and berm widths individually and see the overall slope angle. Inspect cells in 3D, replay recorded nodal motion, compare probes and export figures or animations. Install with `python -m pip install ".[video]"` for optional MP4 encoding. The UI is in Chinese.
+
+**[Review a case pair](docs/desktop.md#对比报告与复算包)** · Press F9 after pairing. Review geometry, material, loading and mesh differences and check the layer sampled at each probe. Export a standalone HTML report or a ZIP containing two editable projects and CSV tables. See the [recalculation checks](docs/verification-0.19.md).
 
 **[Compare probe histories](docs/desktop.md#同坐标测点曲线)** · In a paired view, click the probe tool (测点) and pick a section cell. Compare replay curves at the same local coordinates, then export the plot or CSV. Gaps inside openings remain explicit. See the [numerical checks](docs/verification-0.18.md).
 
