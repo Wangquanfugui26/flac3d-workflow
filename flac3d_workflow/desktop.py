@@ -15,6 +15,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import numpy as np
 
+from .bookmarks import Bookmarks, zoom_at
 from .cases import CASES, OPTIONS, defaults, geometry, prepare, normalize, slope_name
 from .core.grid import preview
 from .core.strata import plan_for
@@ -125,7 +126,7 @@ def tool_icon(icon, color):
     return ImageTk.PhotoImage(im.resize((20, 20), Image.Resampling.LANCZOS))
 
 
-class Workbench(ViewTools, Monitor, Inspection, Publication, Geology):
+class Workbench(Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology):
     def __init__(self, win, base=None, executable=None):
         self.win = win
         win.title("岩土工作台   /   FLAC3D Workflow")
@@ -158,6 +159,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication, Geology):
             ("<Control-o>", self.open_project),
             ("<Control-s>", self.save),
             ("<Control-i>", self.import_file),
+            ("<Control-b>", self.save_camera),
             ("<F5>", self.start),
             ("<F6>", self.open_study),
             ("<Control-z>", self.layer_history),
@@ -208,6 +210,8 @@ class Workbench(ViewTools, Monitor, Inspection, Publication, Geology):
                 ("缩小", lambda: self.magnify(0.8), ""),
             ],
         )
+        self.bookmark_menu(view)
+        view.add_separator()
         for text, var in [("坐标网格", self.grid), ("显示单元边线", self.mesh)]:
             view.add_checkbutton(label=text, variable=var, command=self.display_changed)
         menu(
@@ -432,7 +436,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication, Geology):
     def help(self):
         messagebox.showinfo(
             "工作区操作",
-            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、地层与材料或计算条件。\n地层 → 绘制分界线，单击加点，右键完成。双击地层编辑参数。\nF5 启动求解，F6 进行参数敏感性和网格对照。结果菜单可打开以往记录。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。\n单击锁定单元读数，Esc 解除。右键可布点、切换网格或出图。\n测点模式下单击中剖面布点，勾选对比，点击曲线定位计算步。\n坐标为模型局部坐标。变形倍数仅影响显示。",
+            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、地层与材料或计算条件。\n地层 → 绘制分界线，单击加点，右键完成。双击地层编辑参数。\nF5 启动求解，F6 进行参数敏感性和网格对照。结果菜单可打开以往记录。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。Ctrl+B 保存视角。\n单击锁定单元读数，Esc 解除。右键可布点、切换网格或出图。\n测点模式下单击中剖面布点，勾选对比，点击曲线定位计算步。\n坐标为模型局部坐标。变形倍数仅影响显示。",
         )
 
     def refresh_console(self):
@@ -817,7 +821,7 @@ class Workbench(ViewTools, Monitor, Inspection, Publication, Geology):
     def rename(self, *_):
         self.dirty = True
         self.tree.item("root", text=self.name.get() or NAMES[self.kind])
-        self.win.title(f"{self.name.get()}    —    岩土工作台 0.10.0")
+        self.win.title(f"{self.name.get()}    —    岩土工作台 0.11.0")
 
     def node_names(self):
         road = self.kind == "road"
@@ -1163,9 +1167,8 @@ class Workbench(ViewTools, Monitor, Inspection, Publication, Geology):
     def magnify(self, factor, x=None, y=None):
         c = self.canvas
         z = min(30, max(0.25, self.zoom * factor))
-        for i, (v, m) in enumerate([(x, c.winfo_width() / 2), (y, c.winfo_height() / 2)]):
-            offset = v - m if v is not None else 0
-            self.pan[i] = offset + (self.pan[i] - offset) * z / self.zoom
+        center = ((c.winfo_width() - (115 if self.mode else 0)) / 2, c.winfo_height() / 2)
+        self.pan = zoom_at(self.pan, self.zoom, z, center, (x, y))
         self.zoom = z
         self.draw()
 

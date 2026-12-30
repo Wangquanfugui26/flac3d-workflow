@@ -1,6 +1,8 @@
 # flac3d-workflow
 
-**[岩土工作台 0.10.0 使用指南](docs/desktop.md)** · 安装后运行 `flac3d-desktop`，导入地表剖面或使用台阶式边坡、矩形和圆形巷道示例。每个台阶的高度、坡面角和平台宽度可分别编辑，界面自动计算整体边坡角。支持三维单元查询、节点变形回放、多测点对比和科研出图。用 `python -m pip install ".[video]"` 可选装 MP4 编码依赖。
+**[岩土工作台 0.11.0 使用指南](docs/desktop.md)** · 安装后运行 `flac3d-desktop`，导入地表剖面或使用台阶式边坡、矩形和圆形巷道示例。每个台阶的高度、坡面角和平台宽度可分别编辑，界面自动计算整体边坡角。支持三维单元查询、节点变形回放、多测点对比和科研出图。用 `python -m pip install ".[video]"` 可选装 MP4 编码依赖。
+
+**[联合网格对照](docs/study.md#联合网格对照)** · 按 F6 选择“联合网格”，点击九宫格查看安全系数、敏感系数和相邻加密的变化范围。提供 [45 个实算工况](examples/joint_grid.csv)和[复核脚本](examples/verify_joint.py)。在剖面或三维视图按 Ctrl+B 保存视角，从“视图 → 已保存的视角”调回。
 
 **[参数敏感性与网格收敛](docs/study.md)** · 按 F6，选择地层和材料参数，交叉计算三档网格。查看安全系数搜索区间、敏感系数排序及逐工况网格判据。提供[数值试验数据](examples/mesh_sensitivity.csv)与[离线复核脚本](examples/verify_study.py)。
 

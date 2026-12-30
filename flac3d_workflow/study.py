@@ -12,6 +12,7 @@ from . import __version__
 from .cases import prepare
 from .core.study import Design, PARAMETERS, summarize, mesh_status
 from .core.strata import plan_for
+from .core.joint import joint_jobs, analyze_joint
 from .solvers import resolve
 
 
@@ -107,12 +108,12 @@ def save_tables(path, result):
     )
 
 
-def make_study(path, design):
-    design.jobs()
+def make_study(path, design, *, joint=False):
+    joint_jobs(design) if joint else design.jobs()
     path = Path(path)
     path.mkdir(parents=True, exist_ok=False)
     save_json(
-        path / "study.json",
+        path / ("joint.json" if joint else "study.json"),
         dict(
             format=1,
             version=__version__,
@@ -124,12 +125,14 @@ def make_study(path, design):
     return path
 
 
-def load_design(path):
-    info = json.loads((Path(path) / "study.json").read_text(encoding="utf8"))
+def load_design(path, *, joint=False):
+    info = json.loads(
+        (Path(path) / ("joint.json" if joint else "study.json")).read_text(encoding="utf8")
+    )
     if info.get("format") != 1 or info.get("solver") != "flac3d":
         raise ValueError("无法识别的研究方案")
     design = Design(**info["design"])
-    design.jobs()
+    joint_jobs(design) if joint else design.jobs()
     return design
 
 
@@ -155,13 +158,15 @@ def solve_job(backend, folder, design, job, executable):
     return row, cached
 
 
-def run_study(path, executable, progress=lambda *args: None, stop=lambda: False, *, review=False):
+def run_study(
+    path, executable, progress=lambda *args: None, stop=lambda: False, *, review=False, joint=False
+):
     """Only finish a report for a complete matrix. Never rerun a stored script."""
     from .study_report import export_report
 
     path = Path(path)
-    design = load_design(path)
-    jobs = design.jobs()
+    design = load_design(path, joint=joint)
+    jobs = joint_jobs(design) if joint else design.jobs()
     backend = resolve()
     backend.require("study_case")
     records = []
@@ -179,15 +184,20 @@ def run_study(path, executable, progress=lambda *args: None, stop=lambda: False,
         if not restored:
             save_cases(path, records)
         progress("verified" if restored else "done", j.name, row)
-    result = summarize(design, records)
+    result = analyze_joint(design, records) if joint else summarize(design, records)
     if review:
         if result != json.loads((path / "results.json").read_text(encoding="utf8")):
             raise ValueError("汇总与原始日志不符，请复核原工程后重新汇总")
         return result
     progress("report", "", None)
     save_cases(path, records)
-    save_tables(path, result)
-    export_report(path, result)
+    if joint:
+        from .joint_report import export_joint
+
+        export_joint(path, result)
+    else:
+        save_tables(path, result)
+        export_report(path, result)
     save_json(path / "results.json", result)
     return result
 

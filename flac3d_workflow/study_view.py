@@ -12,6 +12,8 @@ from tkinter import ttk, filedialog
 import webbrowser
 
 from .core.study import PARAMETERS, Design
+from .core.joint import joint_jobs
+from .joint_view import Matrix
 from .study import make_study, load_design, run_study, refinement_plan, refine_study
 from .study_report import interpretation
 
@@ -62,7 +64,9 @@ class StudyWindow:
         self.reset_button.pack(side="left")
         self.open_button = button(top, "打开研究…", self.open, top["bg"])
         self.open_button.pack(side="left")
-        self.copy_button = button(top, "复制方案", lambda: self.configure(self.source), top["bg"])
+        self.copy_button = button(
+            top, "复制方案", lambda: self.configure(self.source, joint=self.joint), top["bg"]
+        )
         self.copy_button.pack(side="left")
         self.refine_button = button(top, "加精复核", self.refine, top["bg"], ACCENT)
         self.refine_button.pack(side="left")
@@ -87,7 +91,7 @@ class StudyWindow:
 
         def line():
             row = tk.Frame(panel, bg=panel["bg"])
-            row.pack(fill="x", padx=9, pady=2)
+            row.pack(fill="x", padx=9, pady=1)
             return row
 
         header("目标材料")
@@ -134,7 +138,7 @@ class StudyWindow:
         self.rows = field("目标层行数")
         self.row_input = self.inputs[-1]
         self.note = label(line(), "", 12, MUTED, wraplength=234, justify="left", anchor="w")
-        self.note.pack(fill="x", pady=4)
+        self.note.pack(fill="x", pady=1)
         self.pause = button(panel, "本工况结束后暂停", self.request_stop, "#e0e7ed", NAVY)
         self.pause.pack(side="bottom", fill="x", padx=7, pady=5)
         self.start_button = button(panel, "开始研究", self.start, ACCENT, "white")
@@ -203,6 +207,7 @@ class StudyWindow:
                 ("复核判定", 92),
             ],
         )
+        self.matrix = Matrix(self.tabs)
         self.image.bind("<Configure>", self.redraw)
         self.tabs.bind("<<NotebookTabChanged>>", self.redraw)
         self.refinable = False
@@ -215,7 +220,7 @@ class StudyWindow:
         raw = deepcopy(self.app.raw())
         self.configure(Design(self.app.kind, raw, layer=self.app.active_stratum))
 
-    def configure(self, design, folder=None):
+    def configure(self, design, folder=None, *, joint=False):
         self.updating = True
         self.folder = folder
         self.result = None
@@ -232,11 +237,15 @@ class StudyWindow:
         self.tolerance.set(f"{design.tolerance:g}")
         self.resolution.set(f"{design.resolution:g}")
         self.axis.configure(
-            values=["水平加密 · 固定各层行数", "目标层竖向加密 · 固定水平网格"]
+            values=[
+                "水平加密 · 固定各层行数",
+                "目标层竖向加密 · 固定水平网格",
+                "联合网格 · 水平 × 目标层行数",
+            ]
             if design.params.get("fit_layers")
             else ["剖面 XZ 加密 · 粗 / 标准 / 细"]
         )
-        self.axis.current(int(bool(design.rows)))
+        self.axis.current(2 if joint else int(bool(design.rows)))
         self.rows.set(",".join(str(n) for n in design.rows) if design.rows else "1,2,3")
         self.updating = False
         self.update_params()
@@ -253,7 +262,7 @@ class StudyWindow:
         try:
             rows = (
                 tuple(int(n.strip()) for n in self.rows.get().replace("，", ",").split(","))
-                if self.axis.current() == 1
+                if self.axis.current() > 0
                 else ()
             )
             return Design(
@@ -280,15 +289,23 @@ class StudyWindow:
         self.precision_text = None
         self.foot.configure(text="单因素对称扰动，三档网格各自重新计算基准。")
         self.tabs.select(0)
+        self.joint = self.axis.current() == 2
+        self.matrix.result = None
+        self.matrix.canvas.delete("all")
+        for i in (2, 4, 5):
+            self.tabs.tab(i, state="hidden" if self.joint else "normal")
+        self.tabs.tab(self.matrix.frame, state="disabled" if self.joint else "hidden")
+        self.refinable = False
+        self.refine_button.configure(state="disabled")
         self.progress.configure(value=0)
         self.note.configure(text="")
         self.start_button.configure(state="disabled")
         self.row_input.configure(
-            state="normal" if self.axis.current() == 1 and not self.folder else "disabled"
+            state="normal" if self.axis.current() > 0 and not self.folder else "disabled"
         )
         try:
             d = self.design()
-            jobs = d.jobs()
+            jobs = joint_jobs(d) if self.joint else d.jobs()
         except (ValueError, KeyError, TypeError) as exc:
             self.announce(str(exc) + "    |    可用“打开研究”查看已有结果", ALERT)
             self.jobs = []
@@ -302,7 +319,7 @@ class StudyWindow:
                 "end",
                 iid=j.name,
                 values=(
-                    f"M{j.mesh}",
+                    j.name[:4].upper() if self.joint else f"M{j.mesh}",
                     " × ".join(map(str, j.shape)),
                     j.label,
                     value,
@@ -315,7 +332,13 @@ class StudyWindow:
         count = " / ".join(f"{math.prod(j.shape):,}" for j in jobs[:3])
         self.note.configure(text=f"{len(jobs)} 个工况  ·  单元数\n{count}")
         self.start_button.configure(state="normal", text="复核并继续" if self.folder else "开始研究")
-        self.announce(f"{d.axis}    |    共 {len(jobs)} 次强度折减，逐项保存，可在工况之间暂停。")
+        if self.joint:
+            self.note.configure(
+                text=f"3 × 3 网格  ·  {len(jobs)} 个工况\n每组 {math.prod(jobs[0].shape):,} – {math.prod(jobs[8].shape):,} 个单元"
+            )
+            self.foot.configure(text="X 表示水平列数档位，Z 表示目标层行数档位。其余各层行数不变。")
+        axis = "联合网格" if self.joint else d.axis
+        self.announce(f"{axis}    |    共 {len(jobs)} 次强度折减，逐项保存，可在工况之间暂停。")
 
     def lock(self, busy):
         self.running = busy
@@ -330,7 +353,7 @@ class StudyWindow:
                 if isinstance(w, ttk.Combobox)
                 else "normal"
             )
-        if self.axis.current() != 1:
+        if self.axis.current() == 0:
             self.row_input.configure(state="disabled")
         for button in (self.open_button, self.reset_button):
             button.configure(state="disabled" if busy else "normal")
@@ -346,14 +369,15 @@ class StudyWindow:
         if not folder:
             folder = filedialog.askdirectory(
                 parent=self.win,
-                title="选择含 study.json 的研究目录",
+                title="选择含 study.json 或 joint.json 的研究目录",
                 initialdir=self.app.base / "studies",
             )
         if not folder:
             return
         try:
             folder = Path(folder)
-            self.configure(load_design(folder), folder)
+            joint = (folder / "joint.json").is_file()
+            self.configure(load_design(folder, joint=joint), folder, joint=joint)
             if all((folder / j.name / "fos.json").is_file() for j in self.jobs):
                 if (folder / "results.json").is_file() and (folder / "comparison.png").is_file():
                     self.start(review=True)
@@ -451,8 +475,9 @@ class StudyWindow:
                 self.folder = make_study(
                     self.app.base / "studies" / datetime.now().strftime("study-%Y%m%d-%H%M%S-%f"),
                     self.design(),
+                    joint=self.joint,
                 )
-            self.configure(load_design(self.folder), self.folder)
+            self.configure(load_design(self.folder, joint=self.joint), self.folder, joint=self.joint)
         except Exception as exc:
             self.announce(str(exc), ALERT)
             return
@@ -462,13 +487,16 @@ class StudyWindow:
         self.done = 0
         self.active = None
         self.review = review
+        joint = self.joint
 
         def task():
             def put(*args):
                 self.messages.put(args)
 
             try:
-                result = run_study(self.folder, self.app.exe, put, self.halt.is_set, review=review)
+                result = run_study(
+                    self.folder, self.app.exe, put, self.halt.is_set, review=review, joint=joint
+                )
                 put("finish", "", result)
             except Exception as exc:
                 put("error", "", str(exc))
@@ -529,6 +557,33 @@ class StudyWindow:
         from PIL import Image
 
         self.result = result
+        if self.joint:
+            for name, cell in result["cells"].items():
+                for e in cell["effects"]:
+                    self.show_effect(name, e)
+            for sweep in result["sweeps"]:
+                for e in sweep["steps"]:
+                    self.show_step(f"{e['start']} → {e['end']}", e)
+            self.tabs.tab(self.matrix.frame, state="normal")
+            self.matrix.show(result)
+            self.tabs.select(self.matrix.frame)
+            self.matrix.canvas.focus_set()
+            self.start_button.configure(text="重新汇总并出图")
+            steps = [e for sweep in result["sweeps"] for e in sweep["steps"]]
+            counts = "  ·  ".join(
+                f"{state} {sum(e['state'] == state for e in steps)}"
+                for state in ("通过", "待辨别", "超限")
+            )
+            self.foot.configure(
+                text=f"全部 {len(steps)} 项相邻对照    {counts}      /      九组敏感性{result['order']}\n"
+                f"仅看加密到 X3Z3 的最后两步    {result['corner_status']}      /      变化上界最大 {result['worst_corner']:.3f}%"
+            )
+            self.announce(
+                ("已复核" if self.review else "已完成")
+                + "    |    结果目录含联合网格对比图、报告和明细表。",
+                ACCENT,
+            )
+            return
         fine, jobs, _ = refinement_plan(self.source, result)
         self.refinable = bool(jobs)
         if jobs:
@@ -537,19 +592,7 @@ class StudyWindow:
                 text=f"{len(self.jobs)} 个主试验工况\n加精复核涉及 {len(jobs)} 个工况\n搜索分辨率 {fine.resolution:g}"
             )
         for e in result["effects"]:
-            self.effects.insert(
-                "",
-                "end",
-                values=(
-                    f"M{e['mesh']}",
-                    PARAMETERS[e["key"]][0],
-                    f"{e['value']:.4f}",
-                    f"{e['lo']:.4f}",
-                    f"{e['hi']:.4f}",
-                    e["direction"],
-                    e["rank"],
-                ),
-            )
+            self.show_effect(f"M{e['mesh']}", e)
         for e in result["drift"]:
             self.drift.insert(
                 "",
@@ -563,19 +606,7 @@ class StudyWindow:
                 ),
             )
         for e in result["steps"]:
-            self.steps.insert(
-                "",
-                "end",
-                values=(
-                    f"M{e['mesh'] - 1} → M{e['mesh']}",
-                    e["label"],
-                    f"{e['change']:.3f}%",
-                    f"{e['lo']:.3f}%",
-                    f"{e['hi']:.3f}%",
-                    e["state"],
-                ),
-                tags=("ok" if e["state"] == "通过" else "bad",),
-            )
+            self.show_step(f"M{e['mesh'] - 1} → M{e['mesh']}", e)
         with Image.open(self.folder / "comparison.png") as im:
             self.graph = im.convert("RGB")
         self.tabs.select(4)
@@ -589,6 +620,36 @@ class StudyWindow:
 
         if jobs and (self.folder / "precision/refined.json").is_file():
             self.refine(review=True)
+
+    def show_effect(self, name, e):
+        self.effects.insert(
+            "",
+            "end",
+            values=(
+                name,
+                PARAMETERS[e["key"]][0],
+                f"{e['value']:.4f}",
+                f"{e['lo']:.4f}",
+                f"{e['hi']:.4f}",
+                e["direction"],
+                e["rank"],
+            ),
+        )
+
+    def show_step(self, name, e):
+        self.steps.insert(
+            "",
+            "end",
+            values=(
+                name,
+                e["label"],
+                f"{e['change']:.3f}%",
+                f"{e['lo']:.3f}%",
+                f"{e['hi']:.3f}%",
+                e["state"],
+            ),
+            tags=("ok" if e["state"] == "通过" else "bad",),
+        )
 
     def redraw(self, event=None):
         if getattr(self, "precision_text", None) and self.result:

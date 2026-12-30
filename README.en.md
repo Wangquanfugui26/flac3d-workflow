@@ -1,6 +1,8 @@
 # flac3d-workflow
 
-**[Desktop workbench 0.10.0](docs/desktop.md)** · Run `flac3d-desktop` after installation. Import a surface profile or use the benched slope, rectangular or circular roadway examples. Edit bench heights, face angles and berm widths individually and see the overall slope angle. Inspect cells in 3D, replay recorded nodal motion, compare probes and export figures or animations. Install with `python -m pip install ".[video]"` for optional MP4 encoding. The UI is in Chinese.
+**[Desktop workbench 0.11.0](docs/desktop.md)** · Run `flac3d-desktop` after installation. Import a surface profile or use the benched slope, rectangular or circular roadway examples. Edit bench heights, face angles and berm widths individually and see the overall slope angle. Inspect cells in 3D, replay recorded nodal motion, compare probes and export figures or animations. Install with `python -m pip install ".[video]"` for optional MP4 encoding. The UI is in Chinese.
+
+**Two-direction mesh study** · Cross three horizontal grids with three layer row counts. Explore all nine grids in the desktop matrix, or run `python examples/verify_joint.py` to check [45 solver results](examples/joint_grid.csv) offline. Press Ctrl+B to save a section or 3D camera locally and restore it from the View menu across fields.
 
 **[Sensitivity and mesh study](docs/study.md)** · Press F6 for three mesh levels crossed with symmetric material perturbations. The desktop tool checks each strength reduction bracket, ranks dimensionless sensitivities and reports unresolved comparisons. Run `python examples/verify_study.py` to recalculate the comparisons from the [published numerical results](examples/mesh_sensitivity.csv) without a solver.
 
