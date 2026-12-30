@@ -42,6 +42,7 @@ class FigureSpec:
     transparent: bool = False
     font: str = "Microsoft YaHei"
     side: str = "右侧"
+    mesh_color: str = "#475866"
 
 
 def caption(spec, frame):
@@ -188,7 +189,7 @@ def plot_map(fig, spec, frame, fonts):
         PolyCollection(
             polys,
             facecolors=colors,
-            edgecolors="#475866" if spec.mesh else "face",
+            edgecolors=spec.mesh_color if spec.mesh else "face",
             linewidth=0.26 if spec.mesh else 0.13,
             antialiased=bool(spec.mesh),
             zorder=2,

@@ -33,6 +33,7 @@ class Publication:
             self.frame,
             self.kind,
             grid=self.grid.get(),
+            mesh_color=self.mesh_color,
         )
 
     def export_dialog(self):

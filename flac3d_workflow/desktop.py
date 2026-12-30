@@ -278,7 +278,20 @@ class Workbench(LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publicatio
         divider()
         tool("地层", lambda: self.focus_node("rock"), "cube", "#087960")
         tool("全图", self.fit, "fit")
-        tool("网格", self.toggle_grid, "grid")
+        self.grid_menu = tk.Menu(top, tearoff=False)
+        self.grid_menu.add_checkbutton(label="单元边线", variable=self.mesh, command=self.draw)
+        self.grid_menu.add_checkbutton(
+            label="坐标网格（中剖面）", variable=self.grid, command=self.display_changed
+        )
+        self.grid_menu.add_separator()
+        self.grid_menu.add_command(label="显示与色阶…", command=self.appearance)
+
+        def show_grid_menu():
+            self.grid_menu.tk_popup(
+                grid_button.winfo_rootx(), grid_button.winfo_rooty() + grid_button.winfo_height()
+            )
+
+        grid_button = tool("网格 ▾", show_grid_menu, "grid")
         divider()
         self.go = tool("计算 F5", self.start, "run", "#128150")
         self.study_button = tool("研究", self.open_study, "grid", "#00796e")
@@ -832,7 +845,7 @@ class Workbench(LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publicatio
     def rename(self, *_):
         self.dirty = True
         self.tree.item("root", text=self.name.get() or NAMES[self.kind])
-        self.win.title(f"{self.name.get()}    —    岩土工作台 0.12.0")
+        self.win.title(f"{self.name.get()}    —    岩土工作台 0.13.0")
 
     def node_names(self):
         self.sync_layer_tree()
@@ -1229,6 +1242,7 @@ class Workbench(LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publicatio
         if min(w, h) < 50:
             return
         c.delete("all")
+        self.mesh_frame = None
         self.hits = {}
         self.preview_hits = {}
         self.legend_hits = {}

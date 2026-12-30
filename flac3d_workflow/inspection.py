@@ -111,8 +111,9 @@ class Inspection:
         for item in reversed(self.canvas.find_overlapping(x, y, x, y)):
             if item in self.cube_hits:
                 return None, None
-            if item in self.hits:
-                return self.hits[item], item
+            slot = self.face_at(item, x, y)
+            if slot in self.hits:
+                return self.hits[slot], slot
         return None, None
 
     def clear_pin(self):
@@ -144,7 +145,7 @@ class Inspection:
             self.readout.set("悬停查看面中心坐标和单元结果")
             return
         if item is not None:
-            points = self.canvas.coords(item)
+            points = self.face_coords(item)
             if points:
                 self.canvas.create_polygon(
                     points, fill="", outline="#ff9929", width=2, tags="highlight"

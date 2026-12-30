@@ -154,9 +154,7 @@ class LayerView:
         # Top and bottom views may show no face of an interior layer.
         if self.angle is not None and self.plan and index not in self.preview_hits.values():
             self.change_view("正视 −Y")
-        coords = [
-            self.canvas.coords(item) for item, owner in self.preview_hits.items() if owner == index
-        ]
+        coords = [self.face_coords(item) for item, owner in self.preview_hits.items() if owner == index]
         if not coords:
             return
         points = np.array(coords).reshape(-1, 2)
@@ -182,8 +180,9 @@ class LayerView:
                 return None
             if item in self.legend_hits:
                 return self.legend_hits[item]
-            if item in self.preview_hits:
-                return self.preview_hits[item]
+            slot = self.face_at(item, x, y)
+            if slot in self.preview_hits:
+                return self.preview_hits[slot]
         return None
 
     def preview_colors(self):

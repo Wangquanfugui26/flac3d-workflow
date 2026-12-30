@@ -11,6 +11,7 @@ from tkinter import colorchooser, ttk
 import numpy as np
 
 from .core.grid import extrude
+from .mesh_frame import MeshFrame, MIN_FACES, DEFAULT_EDGE
 
 VIEWS = {
     "中剖面": None,
@@ -162,6 +163,7 @@ def field_colors(data, layer, frame, limits, stops, divisions):
 class ViewTools:
     def setup_view(self, strip):
         self.colors = THEMES["深色"]
+        self.mesh_color = DEFAULT_EDGE
         self.pattern = "实线"
         self.ramp = "彩虹"
         self.custom = RAMPS["彩虹"]
@@ -188,6 +190,9 @@ class ViewTools:
                         int(cfg["divisions"]),
                     )
                     self.grid.set(cfg["grid"])
+                    edge = cfg.get("mesh_color", DEFAULT_EDGE)
+                    if isinstance(edge, str) and re.fullmatch("#[0-9a-fA-F]{6}", edge):
+                        self.mesh_color = edge
             except (OSError, ValueError, KeyError, TypeError):
                 pass
         self.view = tk.StringVar(value="中剖面")
@@ -271,25 +276,27 @@ class ViewTools:
                 b.configure(bg=value)
 
         def theme(name):
-            for b, v in zip(swatches, THEMES[name]):
+            for b, v in zip(swatches, (*THEMES[name], DEFAULT_EDGE)):
                 b.configure(bg=v)
 
         caption(0, "视窗预设")
         for i, k in enumerate(THEMES, 1):
             ttk.Button(body, text=k, command=lambda k=k: theme(k)).grid(row=0, column=i, sticky="ew")
-        for i, (k, color) in enumerate(zip(("背景", "几何模型", "坐标网格"), self.colors), 1):
+        for i, (k, color) in enumerate(
+            zip(("背景", "几何模型", "坐标网格", "单元边线颜色"), (*self.colors, self.mesh_color)), 1
+        ):
             caption(i, k)
             b = tk.Button(body, bg=color, height=1, bd=1, relief="solid")
             b.configure(command=lambda b=b: pick(b))
             b.grid(row=i, column=1, columnspan=2, sticky="ew", pady=2)
             swatches.append(b)
-        lines = combo(4, "网格样式", [*DASH, "关闭"], self.pattern if self.grid.get() else "关闭")
-        style = combo(5, "数值色阶", [*RAMPS, "自定义"], self.ramp)
-        caption(6, "自定义色标   低 → 高")
+        lines = combo(5, "坐标线样式", [*DASH, "关闭"], self.pattern if self.grid.get() else "关闭")
+        style = combo(6, "数值色阶", [*RAMPS, "自定义"], self.ramp)
+        caption(7, "自定义色标   低 → 高")
         custom = ttk.Entry(body, width=37)
         custom.insert(0, " ".join(self.custom))
-        custom.grid(row=7, column=0, columnspan=3, sticky="ew")
-        steps = combo(8, "分级数", (6, 8, 10, 12, 16, 20, 32, 64, 128), self.divisions)
+        custom.grid(row=8, column=0, columnspan=3, sticky="ew")
+        steps = combo(9, "分级数", (6, 8, 10, 12, 16, 20, 32, 64, 128), self.divisions)
         layer = self.layer if self.layer != 2 else 0
 
         def bounds(*_):
@@ -297,15 +304,15 @@ class ViewTools:
                 entry.delete(0, "end")
                 entry.insert(0, val)
 
-        field = combo(9, "范围所属变量", [LAYERS[i] for i in (0, 1, 3, 4)], LAYERS[layer])
+        field = combo(10, "范围所属变量", [LAYERS[i] for i in (0, 1, 3, 4)], LAYERS[layer])
         field.bind("<<ComboboxSelected>>", bounds)
-        caption(10, "最小 / 最大")
+        caption(11, "最小 / 最大")
         low, high = ttk.Entry(body, width=10), ttk.Entry(body, width=10)
-        low.grid(row=10, column=1)
-        high.grid(row=10, column=2)
+        low.grid(row=11, column=1)
+        high.grid(row=11, column=2)
         bounds()
         msg = ttk.Label(body, text="上下限同时留空为自动范围。位移 mm，应力 MPa。")
-        msg.grid(row=11, column=0, columnspan=3, pady=8)
+        msg.grid(row=12, column=0, columnspan=3, pady=8)
 
         def apply(close=False):
             k = LAYERS.index(field.get())
@@ -324,7 +331,8 @@ class ViewTools:
                 self.limits[k] = (a, b)
             else:
                 self.limits.pop(k, None)
-            self.colors = tuple(b["bg"] for b in swatches)
+            self.colors = tuple(b["bg"] for b in swatches[:3])
+            self.mesh_color = swatches[3]["bg"]
             self.grid.set(lines.get() != "关闭")
             if self.grid.get():
                 self.pattern = lines.get()
@@ -341,7 +349,7 @@ class ViewTools:
         for i, (name, cmd) in enumerate(
             [("应用", apply), ("确定", lambda: apply(True)), ("关闭", box.destroy)]
         ):
-            ttk.Button(body, text=name, command=cmd).grid(row=12, column=i, sticky="ew")
+            ttk.Button(body, text=name, command=cmd).grid(row=13, column=i, sticky="ew")
 
     def save_preferences(self):
         self.base.mkdir(parents=True, exist_ok=True)
@@ -349,6 +357,7 @@ class ViewTools:
             json.dumps(
                 dict(
                     colors=self.colors,
+                    mesh_color=self.mesh_color,
                     custom=self.custom,
                     pattern=self.pattern,
                     ramp=self.ramp,
@@ -440,7 +449,7 @@ class ViewTools:
             ]
         else:
             fills = colors[ids]
-        if self.last_faces is not faces:
+        if not edges and self.last_faces is not faces:
             self.ridges = ridges(faces)
             self.last_faces = faces
         self.paint(xy, fills, ids, None if self.mode or not self.plan else self.face_layers[ids])
@@ -452,10 +461,39 @@ class ViewTools:
             c.create_line(56, h - 56, 56 + dx * 31, h - 56 - dy * 31, width=2, arrow="last", fill=col)
             c.create_text(56 + dx * 42, h - 56 - dy * 42, text=k, fill=col)
 
+    def face_coords(self, slot):
+        if self.mesh_frame is not None:
+            return self.mesh_frame.coords(slot)
+        return self.canvas.coords(slot)
+
+    def face_at(self, item, x, y):
+        if self.mesh_frame is None:
+            return item
+        if item == self.mesh_frame.item:
+            return self.mesh_frame.at(x, y)
+        return None
+
+    def paint_mesh(self, polys, colors, ids, materials):
+        c = self.canvas
+        frame = self.mesh_frame = MeshFrame((c.winfo_width(), c.winfo_height()), polys)
+        frame.display(c, colors, self.mesh_color)
+        if self.mode:
+            values = ids.tolist() if ids is not None else range(frame.count)
+            self.hits = dict(enumerate(values, 1))
+            if self.pin is not None:
+                self.pin_item = next((k for k, i in self.hits.items() if i == self.pin), None)
+        elif materials is not None:
+            self.preview_hits = dict(enumerate(materials.tolist(), 1))
+
     def paint(self, polys, colors, ids=None, materials=None):
         edge = self.mesh.get()
+        if edge and len(polys) >= MIN_FACES:
+            self.paint_mesh(polys, colors, ids, materials)
+            return
         for i, (poly, color) in enumerate(zip(polys.reshape(-1, 8).tolist(), colors)):
-            item = self.canvas.create_polygon(poly, fill=color, outline="#425769" if edge else color)
+            item = self.canvas.create_polygon(
+                poly, fill=color, outline=self.mesh_color if edge else color
+            )
             if self.mode:
                 idx = int(ids[i]) if ids is not None else i
                 self.hits[item] = idx
