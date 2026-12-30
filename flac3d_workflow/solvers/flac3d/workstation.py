@@ -10,6 +10,7 @@ import shutil
 import numpy as np
 
 from ...core.grid import roadway_grid
+from ...core.comparison import RESULT_UNITS
 from ...cases import prepare
 from ...core.strata import plan_for
 from .strata import audit, commands, rock
@@ -319,6 +320,7 @@ zone gridpoint initialize displacement (0,0,0)
         np.savez_compressed(root / "strata.npz", zones=motion["zone_ids"], labels=labels)
     progress("保存剖面和计算指标")
     stats["brick_format"] = 1
+    stats["result_units"] = RESULT_UNITS.copy()
     np.savez_compressed(root / "motion.npz", xyz=volume["xyz"], **volume["motion"])
     surface = np.asarray(volume["frames"], dtype=np.float32)
     np.savez_compressed(

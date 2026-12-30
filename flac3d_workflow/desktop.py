@@ -13,20 +13,19 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-import numpy as np
-
 from .bookmarks import Bookmarks, zoom_at
 from .cut_view import CutView
+from .comparison_view import ComparisonView, read_result
 from .cases import CASES, OPTIONS, defaults, geometry, prepare, normalize, slope_name
 from .core.grid import preview
 from .core.strata import plan_for
-from .geology import Geology, read_strata
+from .geology import Geology
 from .layer_view import LayerView
 from .monitor import Monitor
-from .motion import read_motion, displaced, folded
+from .motion import displaced, folded
 from .inspection import Inspection
 from .publication import Publication
-from .viewport import ViewTools, LAYERS, DASH, read_volume, rgb, visible_section
+from .viewport import ViewTools, LAYERS, DASH, rgb, visible_section
 from .import_view import import_surface
 from .profiles import coordinates
 from .solvers import resolve
@@ -128,7 +127,9 @@ def tool_icon(icon, color):
     return ImageTk.PhotoImage(im.resize((20, 20), Image.Resampling.LANCZOS))
 
 
-class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology):
+class Workbench(
+    ComparisonView, CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology
+):
     def __init__(self, win, base=None, executable=None):
         self.win = win
         win.title("岩土工作台   /   FLAC3D Workflow")
@@ -165,6 +166,7 @@ class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, P
             ("<F5>", self.start),
             ("<F6>", self.open_study),
             ("<F7>", self.toggle_cut),
+            ("<F8>", self.compare_result),
             ("<Control-z>", self.layer_history),
             ("<Control-y>", lambda: self.layer_history(True)),
             ("<Home>", self.fit),
@@ -240,9 +242,12 @@ class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, P
                 ("结果文件夹", self.open_dir, ""),
                 ("三维模型", self.open_3d, ""),
                 ("三维剖切", self.toggle_cut, "F7"),
+                ("工况对比 / 切换 A、B", self.compare_result, "F8"),
                 ("科研出图与动画…", self.export_dialog, ""),
             ],
         )
+        self.compare_recent = tk.Menu(result, tearoff=False, postcommand=self.list_companions)
+        result.add_cascade(label="选择对照工况 B", menu=self.compare_recent)
         self.history = tk.Menu(result, tearoff=False, postcommand=self.list_history)
         result.add_cascade(label="最近计算", menu=self.history)
         self.examples = menu(
@@ -372,6 +377,7 @@ class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, P
         self.setup_view(strip)
         self.cut_label = tk.StringVar(value="三维剖切  F7")
         self.setup_cut(viewport)
+        self.setup_comparison(viewport)
         self.tabs = [
             button(strip, t, lambda j=i: self.show(j)) for i, t in enumerate(("几何", "云图", "回放"))
         ]
@@ -460,7 +466,7 @@ class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, P
     def help(self):
         messagebox.showinfo(
             "工作区操作",
-            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、地层与材料或计算条件。\n地层 → 绘制分界线，单击加点，右键完成。双击地层编辑参数。\n单击地层图标切换显隐，右键可隔离、定位或全部显示。\nF5 启动求解，F6 进行参数敏感性和网格对照。F7 开关三维剖切。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。Ctrl+B 保存视角，可一并保存剖切。\n单击锁定单元读数，Esc 解除。右键可布点、切换网格或出图。\n测点模式下单击中剖面布点，勾选对比，点击曲线定位计算步。\n坐标为模型局部坐标。变形倍数仅影响显示。",
+            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、地层与材料或计算条件。\n地层 → 绘制分界线，单击加点，右键完成。双击地层编辑参数。\n单击地层图标切换显隐，右键可隔离、定位或全部显示。\nF5 启动求解，F6 进行参数敏感性和网格对照。F7 开关三维剖切，F8 对比工况。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。Ctrl+B 保存视角，可一并保存剖切。\n单击锁定单元读数，Esc 解除。右键可布点、切换网格或出图。\n测点模式下单击中剖面布点，勾选对比，点击曲线定位计算步。\n坐标为模型局部坐标。变形倍数仅影响显示。",
         )
 
     def refresh_console(self):
@@ -496,6 +502,7 @@ class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, P
             else:
                 self.status.configure(text="尚无结果，请先计算或从结果菜单打开历史记录")
             return
+        self.end_comparison()
         self.editor(key)
         if key in ("geometry", "rock"):
             self.show(0)
@@ -798,9 +805,11 @@ class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, P
             "name": self.name.get().strip() or NAMES[self.kind],
         }
 
-    def form(self, kind, reset=False, raw=None):
+    def form(self, kind, reset=False, raw=None, *, swapping=False):
         if self.busy:
             return
+        if not swapping:
+            self.end_comparison(redraw=False)
         self.reset_cut()
         self.kind = kind
         self.data = self.folder = self.project = None
@@ -842,6 +851,8 @@ class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, P
         self.rename()
         self.dirty = False
         self.node_names()
+        if swapping:
+            return
         self.focus_node("geometry")
         self.editor("geometry")
         self.show(0)
@@ -851,7 +862,7 @@ class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, P
     def rename(self, *_):
         self.dirty = True
         self.tree.item("root", text=self.name.get() or NAMES[self.kind])
-        self.win.title(f"{self.name.get()}    —    岩土工作台 0.16.0")
+        self.win.title(f"{self.name.get()}    —    岩土工作台 0.17.0")
 
     def node_names(self):
         self.sync_layer_tree()
@@ -867,6 +878,7 @@ class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, P
         )
 
     def changed(self, *_):
+        self.end_comparison(redraw=False)
         self.reset_cut()
         self.hidden_layers = set()
         if self.kind == "road" and self.name.get() in ("矩形巷道", "圆形巷道"):
@@ -938,6 +950,7 @@ class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, P
         self.stop()
         self.mode = mode
         if not mode:
+            self.end_comparison(redraw=False)
             self.reset_cut()
         if mode:
             self.reset_visibility()
@@ -966,6 +979,7 @@ class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, P
             self.view.set("中剖面")
         self.open_btn.configure(state="normal" if self.folder else "disabled")
         self.set_layer(self.layer)
+        self.refresh_pair()
 
     def editor_result(self):
         self.selected = "result"
@@ -1011,6 +1025,9 @@ class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, P
             side="right", padx=5, pady=2
         )
 
+        ttk.Button(self.prop, textvariable=self.compare_label, command=self.compare_result).pack(
+            fill="x", padx=5, pady=(0, 2)
+        )
         self.inspector()
 
     def mark(self, b, active):
@@ -1100,44 +1117,18 @@ class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, P
 
     def load(self, path):
         try:
-            info = json.loads((path / "inputs.json").read_text(encoding="utf8"))
-            stats = json.loads((path / "summary.json").read_text(encoding="utf8"))
-            kind, raw = info["kind"], info["params"]
-            prepare(kind, raw)
-            with np.load(path / "section.npz", allow_pickle=False) as src:
-                data = {key: src[key] for key in ("xy", "steps", "values", "final")}
-            n = stats["zones"] // 2
-            if (
-                data["xy"].shape != (n, 4, 2)
-                or data["final"].shape != (n, 4)
-                or data["values"].shape != (31, n, 4)
-                or data["steps"].shape != (31,)
-                or not all(np.isfinite(v).all() for v in data.values())
-            ):
-                raise ValueError("剖面记录不完整")
-            for v in (data["final"], data["values"]):
-                if np.any((v[..., 2] < 0) | (v[..., 2] > 4)) or np.any(v[..., :2] < 0):
-                    raise ValueError("Invalid field data")
-            if np.any(data["xy"].max(axis=(0, 1)) <= 0):
-                raise ValueError("Invalid geometry")
-            vol = read_volume(path / "surface.npz")
-            motion = read_motion(path / "motion.npz", data, vol, stats["zones"])
-            if "brick_format" in stats and (
-                stats["brick_format"] != 1 or not motion or "bricks" not in motion
-            ):
-                raise ValueError("体单元索引缺失或版本不支持")
-            read_strata(path, raw, motion, data, vol)
-            self.form(kind, raw=raw)
-            self.motion = motion
-            self.metric.configure(values=self.metric_names(motion is not None))
-            self.volume = vol
-            self.data, self.folder, self.stats = data, path, stats
-            self.layer = 3 if kind == "road" else 1
+            record = read_result(path)
+            self.form(record.kind, raw=record.raw)
+            self.motion = record.motion
+            self.metric.configure(values=self.metric_names(self.motion is not None))
+            self.volume = record.volume
+            self.data, self.folder, self.stats = record.data, record.path, record.stats
+            self.layer = 3 if record.road else 1
             self.slider.set(0)
             self.win.update_idletasks()
             self.show(1)
             self.note(self.alert["text"])
-            self.status.configure(text="已完成   /   " + path.name, fg=TEAL)
+            self.status.configure(text="已完成   /   " + record.path.name, fg=TEAL)
         except Exception as exc:
             self.status.configure(text="无法读取结果  ·  " + str(exc)[:120], fg="#a52c1d")
 
@@ -1453,6 +1444,8 @@ class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, P
             self.alert.configure(text="变形显示产生网格折叠，请减小倍数或切换为自动。")
         if not solid and self.vectors.get() and self.motion:
             badge += f" + 矢量 ×{self.magnification or 1:g}"
+        if self.pair:
+            title = self.pair_letter() + "    /    " + title
         return f"{title}    /    {LAYERS[layer]}    ·    {scene}    ·    {badge}"
 
 

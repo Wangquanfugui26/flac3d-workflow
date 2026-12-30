@@ -85,7 +85,8 @@ class Inspection:
         if not self.mode or not self.motion or self.factor.get() == "原形":
             return 0.0
         if self.factor.get() == "自动":
-            return self.motion["auto"][int(self.mode == 2)]
+            auto = self.pair.auto if getattr(self, "pair", None) else self.motion["auto"]
+            return auto[int(self.mode == 2)]
         return float(self.factor.get())
 
     def overlay_section(self):

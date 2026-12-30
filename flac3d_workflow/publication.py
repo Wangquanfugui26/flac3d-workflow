@@ -12,15 +12,18 @@ from .monitor import METRICS
 
 class Publication:
     def capture(self):
+        name = self.name.get().strip() or "工程"
+        if self.pair:
+            name = f"{self.pair_letter()} · {name}"
         return FigureSpec(
-            self.name.get().strip() or "工程",
+            name,
             self.data,
             self.motion,
             self.volume,
             self.stats,
             self.angle,
             self.layer,
-            dict(self.limits),
+            dict(self.display_limits()),
             RAMPS.get(self.ramp, self.custom),
             self.divisions,
             self.magnification,

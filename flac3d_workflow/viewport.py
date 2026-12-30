@@ -371,9 +371,19 @@ class ViewTools:
             encoding="utf-8",
         )
 
+    def display_limits(self):
+        if getattr(self, "pair", None):
+            return {**self.pair.ranges[self.frame < 0], **self.limits}
+        return self.limits
+
     def field_scale(self, data):
         return field_colors(
-            data, self.layer, self.frame, self.limits, RAMPS.get(self.ramp, self.custom), self.divisions
+            data,
+            self.layer,
+            self.frame,
+            self.display_limits(),
+            RAMPS.get(self.ramp, self.custom),
+            self.divisions,
         )
 
     def legend(self, w, h, key):
@@ -441,7 +451,10 @@ class ViewTools:
         pts, normal, ids = projected(
             moved - base, basis, self.volume.get("counts") if self.mode else None
         )
-        span = np.ptp(xyz @ basis.T, axis=0)
+        if self.mode and getattr(self, "pair", None):
+            span = np.ptp(self.pair.bounds, axis=0) @ np.abs(basis.T)
+        else:
+            span = np.ptp(xyz @ basis.T, axis=0)
         rw = w - (115 if self.mode else 0)
         s = self.scale = min((rw - 95) / max(span[0], 0.01), (h - 138) / max(span[1], 0.01)) * self.zoom
         xy = pts[ids, :, :2] * [s, -s] + [rw / 2 + self.pan[0], h / 2 + self.pan[1]]
