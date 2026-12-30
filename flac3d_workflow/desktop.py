@@ -16,6 +16,7 @@ from tkinter import filedialog, messagebox, ttk
 import numpy as np
 
 from .bookmarks import Bookmarks, zoom_at
+from .cut_view import CutView
 from .cases import CASES, OPTIONS, defaults, geometry, prepare, normalize, slope_name
 from .core.grid import preview
 from .core.strata import plan_for
@@ -127,7 +128,7 @@ def tool_icon(icon, color):
     return ImageTk.PhotoImage(im.resize((20, 20), Image.Resampling.LANCZOS))
 
 
-class Workbench(LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology):
+class Workbench(CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology):
     def __init__(self, win, base=None, executable=None):
         self.win = win
         win.title("岩土工作台   /   FLAC3D Workflow")
@@ -163,6 +164,7 @@ class Workbench(LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publicatio
             ("<Control-b>", self.save_camera),
             ("<F5>", self.start),
             ("<F6>", self.open_study),
+            ("<F7>", self.toggle_cut),
             ("<Control-z>", self.layer_history),
             ("<Control-y>", lambda: self.layer_history(True)),
             ("<Home>", self.fit),
@@ -237,6 +239,7 @@ class Workbench(LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publicatio
                 ("打开计算目录…", self.open_case, ""),
                 ("结果文件夹", self.open_dir, ""),
                 ("三维模型", self.open_3d, ""),
+                ("三维剖切", self.toggle_cut, "F7"),
                 ("科研出图与动画…", self.export_dialog, ""),
             ],
         )
@@ -367,6 +370,8 @@ class Workbench(LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publicatio
         right.add(viewport, minsize=315, stretch="always")
         strip = row(viewport, "#dfe4e9")
         self.setup_view(strip)
+        self.cut_label = tk.StringVar(value="三维剖切  F7")
+        self.setup_cut(viewport)
         self.tabs = [
             button(strip, t, lambda j=i: self.show(j)) for i, t in enumerate(("几何", "云图", "回放"))
         ]
@@ -455,7 +460,7 @@ class Workbench(LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publicatio
     def help(self):
         messagebox.showinfo(
             "工作区操作",
-            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、地层与材料或计算条件。\n地层 → 绘制分界线，单击加点，右键完成。双击地层编辑参数。\n单击地层图标切换显隐，右键可隔离、定位或全部显示。\nF5 启动求解，F6 进行参数敏感性和网格对照。结果菜单可打开以往记录。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。Ctrl+B 保存视角。\n单击锁定单元读数，Esc 解除。右键可布点、切换网格或出图。\n测点模式下单击中剖面布点，勾选对比，点击曲线定位计算步。\n坐标为模型局部坐标。变形倍数仅影响显示。",
+            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、地层与材料或计算条件。\n地层 → 绘制分界线，单击加点，右键完成。双击地层编辑参数。\n单击地层图标切换显隐，右键可隔离、定位或全部显示。\nF5 启动求解，F6 进行参数敏感性和网格对照。F7 开关三维剖切。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。Ctrl+B 保存视角。\n单击锁定单元读数，Esc 解除。右键可布点、切换网格或出图。\n测点模式下单击中剖面布点，勾选对比，点击曲线定位计算步。\n坐标为模型局部坐标。变形倍数仅影响显示。",
         )
 
     def refresh_console(self):
@@ -796,6 +801,7 @@ class Workbench(LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publicatio
     def form(self, kind, reset=False, raw=None):
         if self.busy:
             return
+        self.reset_cut()
         self.kind = kind
         self.data = self.folder = self.project = None
         self.mode = 0
@@ -845,7 +851,7 @@ class Workbench(LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publicatio
     def rename(self, *_):
         self.dirty = True
         self.tree.item("root", text=self.name.get() or NAMES[self.kind])
-        self.win.title(f"{self.name.get()}    —    岩土工作台 0.13.0")
+        self.win.title(f"{self.name.get()}    —    岩土工作台 0.14.0")
 
     def node_names(self):
         self.sync_layer_tree()
@@ -861,6 +867,7 @@ class Workbench(LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publicatio
         )
 
     def changed(self, *_):
+        self.reset_cut()
         self.hidden_layers = set()
         if self.kind == "road" and self.name.get() in ("矩形巷道", "圆形巷道"):
             self.name.set(self.entries["shape"].get() + "巷道")
@@ -930,6 +937,8 @@ class Workbench(LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publicatio
             return
         self.stop()
         self.mode = mode
+        if not mode:
+            self.reset_cut()
         if mode:
             self.reset_visibility()
             self.draw_line = self.line_drag = None
@@ -994,9 +1003,13 @@ class Workbench(LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publicatio
             line = row(self.prop, "#e3e7eb")
             label(line, title, 13, anchor="w", width=14, padx=6, pady=4).pack(side="left")
             label(line, str(value), 13, INK, True, anchor="e", padx=8).pack(side="right")
+        bar = row(self.prop)
         tk.Checkbutton(
-            self.prop, text="显示单元边线", variable=self.mesh, command=self.draw, bg="white"
-        ).pack(anchor="w")
+            bar, text="显示单元边线", variable=self.mesh, command=self.draw, bg="white"
+        ).pack(side="left")
+        ttk.Button(bar, textvariable=self.cut_label, command=self.toggle_cut, width=15).pack(
+            side="right", padx=5, pady=2
+        )
 
         self.inspector()
 
@@ -1109,6 +1122,10 @@ class Workbench(LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publicatio
                 raise ValueError("Invalid geometry")
             vol = read_volume(path / "surface.npz")
             motion = read_motion(path / "motion.npz", data, vol, stats["zones"])
+            if "brick_format" in stats and (
+                stats["brick_format"] != 1 or not motion or "bricks" not in motion
+            ):
+                raise ValueError("体单元索引缺失或版本不支持")
             read_strata(path, raw, motion, data, vol)
             self.form(kind, raw=raw)
             self.motion = motion
@@ -1237,6 +1254,8 @@ class Workbench(LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publicatio
         self.position.configure(text=f"X {x:9.3f}   Z {z:9.3f}   m   |   {self.zoom:.2f}×")
 
     def draw(self):
+        if self.angle is None and self.cut_source is not None:
+            self.reset_cut()
         c = self.canvas
         w, h = c.winfo_width(), c.winfo_height()
         if min(w, h) < 50:
@@ -1424,6 +1443,8 @@ class Workbench(LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publicatio
             self.overlay_section()
         self.legend(w, h, key)
         scene = "外表面" if solid else "中剖面"
+        if solid and self.cut_source is not None:
+            scene = f"剖切 Y = {self.volume['cut_y']:.3f} m"
         badge = f"变形 ×{self.magnification:g}" if self.magnification else "原形"
         if self.magnification and folded(
             data["xy"], displaced(data, self.motion, self.frame, self.magnification)

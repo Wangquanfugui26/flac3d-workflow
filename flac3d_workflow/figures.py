@@ -57,6 +57,9 @@ def caption(spec, frame):
     else:
         case = "开挖卸荷" if road else f"固定折减 {stats['factor']:g}"
         text = f"{case}   /   计算步 {spec.data['steps'][frame]:04d}"
+    if getattr(spec, "angle", None) is not None and "cut_y" in spec.volume:
+        side = "+Y" if spec.volume["keep_high"] else "−Y"
+        text += f"   /   剖切 Y = {spec.volume['cut_y']:.3f} m   保留 {side}"
     scale = f"变形 ×{spec.scale:g}" if spec.scale else "原形"
     if spec.vectors and spec.angle is None:
         scale += f"   ·   矢量 ×{spec.scale or 1:g}"
@@ -125,20 +128,23 @@ def plot_map(fig, spec, frame, fonts):
         colors = colors[ids]
         base = (fields["faces"] @ basis.T)[:, :, :2]
         ax.set_axis_off()
+        # Use the left margin so a turned model never covers the axes.
+        ox, oy = 0.048, 0.33 if horizontal else 0.19
+        aspect = fig.get_figwidth() / fig.get_figheight()
         for (x, y, _), letter, color in zip(basis.T, "XYZ", ("#cb3e22", "#008962", "#1464a2")):
             if x * x + y * y > 0.01:
                 ax.annotate(
                     "",
-                    xy=(0.05 + x * 0.06, 0.1 + y * 0.09),
-                    xytext=(0.05, 0.1),
-                    xycoords="axes fraction",
+                    xy=(ox + x * 0.026, oy + y * 0.026 * aspect),
+                    xytext=(ox, oy),
+                    xycoords="figure fraction",
                     arrowprops=dict(arrowstyle="->", color=color, lw=1),
                 )
                 ax.text(
-                    0.05 + x * 0.08,
-                    0.1 + y * 0.115,
+                    ox + x * 0.035,
+                    oy + y * 0.035 * aspect,
                     letter,
-                    transform=ax.transAxes,
+                    transform=fig.transFigure,
                     color=color,
                     ha="center",
                     va="center",
@@ -256,9 +262,10 @@ def figure(spec, dpi, frame, chart=False):
         info += "   /   中剖面   /   计算步 0 – 1200"
     else:
         ax = plot_map(fig, spec, frame, fonts)
-        label = LAYERS[spec.layer] + (
-            "   ·   三维外表面" if spec.angle is not None else "   ·   中剖面"
-        )
+        scene = "中剖面"
+        if spec.angle is not None:
+            scene = "三维剖切" if "cut_y" in spec.volume else "三维外表面"
+        label = LAYERS[spec.layer] + "   ·   " + scene
         info = caption(spec, frame)
     fig.text(
         0.065,

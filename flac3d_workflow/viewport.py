@@ -150,6 +150,7 @@ def field_colors(data, layer, frame, limits, stops, divisions):
         if layer == 4
         else (-limit if layer == 3 else 0, limit)
     )
+    automatic = data.get("cut_ranges", {}).get(frame < 0, {}).get(layer, automatic)
     lo, hi = limits.get(layer, automatic)
     ramp = palette(stops, divisions)
     indices = (
@@ -429,7 +430,8 @@ class ViewTools:
             self.face_layers = labels[owners] if labels is not None else None
         faces = self.volume["faces"] if self.mode else self.solid
         basis = rotate(self.angle)
-        xyz = faces.reshape(-1, 3) if self.mode else self.preview_extent
+        reference = self.cut_source["faces"] if self.mode and self.cut_source is not None else faces
+        xyz = reference.reshape(-1, 3) if self.mode else self.preview_extent
         base = (xyz.min(0) + xyz.max(0)) / 2
         moved = (
             displaced(self.volume, self.motion, self.frame, self.magnification) if self.mode else faces

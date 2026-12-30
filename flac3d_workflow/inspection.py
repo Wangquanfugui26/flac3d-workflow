@@ -159,12 +159,13 @@ class Inspection:
             lines.extend(
                 [
                     f"单元 {fields['ids'][i]}   ·   {STATE[int(row[2])]}"
+                    + ("  ·  剖切面" if i >= fields.get("cap_start", len(fields["ids"])) else "")
                     + ("    锁定" if self.pin is not None else ""),
                     f"原坐标  {x:.3f}, {y:.3f}, {z:.3f} m",
                 ]
             )
             nodes = fields["nodes"][i]
-            ux, _, uz = self.motion["disp"][t, nodes].mean(0) * 1000
+            ux, _, uz = fields.get("point_disp", self.motion["disp"])[t, nodes].mean(0) * 1000
             lines.append(f"X / Z    {ux:.5g} / {uz:.5g} mm")
             lines.append(f"竖向应力    {fields['stress'][t, i]:.5g} MPa")
         else:

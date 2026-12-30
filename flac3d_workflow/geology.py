@@ -49,6 +49,7 @@ def read_strata(path, raw, motion, data, volume):
             or set(labels.tolist()) != set(range(len(raw["strata"])))
         ):
             raise ValueError("材料分区索引不匹配")
+        motion["material"] = labels
         for key, fields in (("section", data), ("surface", volume)):
             fields["material"] = labels[motion[key + "_zones"]]
 

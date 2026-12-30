@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from .core.section import validate_bricks, cut_ranges
+
 STATE = ("弹性", "曾屈服", "剪切", "拉伸", "剪拉")
 
 
@@ -23,6 +25,11 @@ def read_motion(path, data, volume, nz):
                 "surface_zones",
             )
         }
+        extra = ("bricks", "state_bits", "shear")
+        if any(key in src.files for key in extra):
+            if not all(key in src.files for key in extra):
+                raise ValueError("剖切所需的体单元记录不完整")
+            m.update({key: src[key] for key in extra})
     n = len(m["xyz"])
 
     def check(ok):
@@ -58,6 +65,9 @@ def read_motion(path, data, volume, nz):
             check(
                 np.allclose(np.linalg.norm(u[q], axis=2).mean(axis=1) * 1000, values[:, 0], atol=1e-6)
             )
+    if "bricks" in m:
+        m["levels"] = validate_bricks(m, data, volume)
+        m["cut_ranges"] = cut_ranges(m)
     # A single scale for all frames keeps the view still through the replay.
     span = min(np.ptp(m["xyz"][:, [0, 2]], axis=0))
     peak = np.linalg.norm(m["disp"], axis=2).max(axis=1)
@@ -86,7 +96,7 @@ def displaced(fields, motion, frame, scale):
     base = fields["faces"] if surface else fields["xy"]
     if not scale or motion is None:
         return base
-    delta = motion["disp"][frame][fields["nodes"]]
+    delta = fields.get("point_disp", motion["disp"])[frame][fields["nodes"]]
     return base + scale * (delta if surface else delta[:, :, [0, 2]])
 
 

@@ -134,6 +134,16 @@ def section(block, expected, mid, volume=None):
             volume["motion"] = {
                 "zone_ids": np.array(zone_order),
                 "point_ids": np.array(node_order),
+                # Each XZ ring uses the same winding and starts at the paired vertex.
+                "bricks": np.array(
+                    [
+                        [[lookup[zones[i][2][j]] for j in side] for side in (FACES[0], (2, 4, 7, 5))]
+                        for i in zone_order
+                    ],
+                    dtype=np.int32,
+                ),
+                "shear": [],
+                "state_bits": [],
                 "disp": [],
                 "szz": [],
             }
@@ -144,8 +154,10 @@ def section(block, expected, mid, volume=None):
                 volume["motion"][prefix + "_zones"] = np.array(
                     [cells[i] for i, _ in items], dtype=np.int32
                 )
-        if len(nodes) != len(volume["node_order"]) or any(
-            zones[i][2] != q for i, q in volume["connectivity"].items()
+        if (
+            nodes.keys() != set(volume["node_order"])
+            or zones.keys() != volume["connectivity"].keys()
+            or any(zones[i][2] != q for i, q in volume["connectivity"].items())
         ):
             raise ValueError("单元连接关系发生变化")
         pts = np.asarray([nodes[i] for i in volume["node_order"]])
@@ -162,6 +174,8 @@ def section(block, expected, mid, volume=None):
             raise ValueError("竖向应力记录不完整")
         volume["motion"]["disp"].append(pts[:, 3:])
         volume["motion"]["szz"].append([stress[i] for i in volume["cell_order"]])
+        volume["motion"]["shear"].append([zones[i][0] for i in volume["cell_order"]])
+        volume["motion"]["state_bits"].append([zones[i][1] for i in volume["cell_order"]])
         records = []
         for zid, quad in zip(volume["ids"], volume["quads"]):
             strain, state, _ = zones[zid]
@@ -304,6 +318,7 @@ zone gridpoint initialize displacement (0,0,0)
         stats["strata_counts"] = {l.name: int(np.sum(labels == i)) for i, l in enumerate(plan.layers)}
         np.savez_compressed(root / "strata.npz", zones=motion["zone_ids"], labels=labels)
     progress("保存剖面和计算指标")
+    stats["brick_format"] = 1
     np.savez_compressed(root / "motion.npz", xyz=volume["xyz"], **volume["motion"])
     surface = np.asarray(volume["frames"], dtype=np.float32)
     np.savez_compressed(
