@@ -8,6 +8,9 @@ import numpy as np
 from .motion import STATE, arrows
 
 
+FACTORS = ("原形", "自动", "1", "2", "5", "10", "20", "50", "100", "200", "500", "1000")
+
+
 class Inspection:
     def setup_inspection(self):
         self.motion = None
@@ -37,7 +40,7 @@ class Inspection:
                 textvariable=self.factor,
                 state="readonly",
                 width=14,
-                values=("原形", "自动", "1", "2", "5", "10", "20", "50", "100", "200", "500", "1000"),
+                values=FACTORS,
             )
             box.pack(side="right", padx=6, pady=3)
             box.bind("<<ComboboxSelected>>", lambda _: self.draw())

@@ -7,11 +7,26 @@ from tkinter import ttk, filedialog
 
 import numpy as np
 
-from .cases import prepare
+from .cases import CASES, prepare
 from .core.comparison import Result, Pair, RESULT_UNITS
 from .geology import read_strata
 from .motion import read_motion
 from .viewport import read_volume
+
+
+def validate_project(kind, raw):
+    if kind not in CASES or not isinstance(raw, dict):
+        raise ValueError("工程类型或参数无效")
+    prepare(kind, raw)
+    probes = raw.get("probes", [])
+    if not isinstance(probes, list) or any(
+        not isinstance(point, list) or len(point) != 2 or not all(np.isfinite(float(v)) for v in point)
+        for point in probes
+    ):
+        raise ValueError("测点坐标无效")
+    name = raw.get("name", "")
+    if not isinstance(name, str) or "\x00" in name:
+        raise ValueError("工程名称无效")
 
 
 def read_result(path):
@@ -20,7 +35,7 @@ def read_result(path):
     info = json.loads((path / "inputs.json").read_text(encoding="utf8"))
     stats = json.loads((path / "summary.json").read_text(encoding="utf8"))
     kind, raw = info["kind"], info["params"]
-    prepare(kind, raw)
+    validate_project(kind, raw)
     with np.load(path / "section.npz", allow_pickle=False) as src:
         data = {key: src[key] for key in ("xy", "steps", "values", "final")}
     n = stats["zones"] // 2
@@ -44,7 +59,10 @@ def read_result(path):
     read_strata(path, raw, motion, data, vol)
     if stats.get("result_units", RESULT_UNITS) != RESULT_UNITS:
         raise ValueError("结果单位不匹配，请核对坐标、位移和竖向应力")
-    return Result(path, kind, raw, data, stats, vol, motion)
+    record = Result(path, kind, raw, data, stats, vol, motion)
+    if "brick_format" in stats:
+        record.check()
+    return record
 
 
 class ComparisonView:
@@ -151,13 +169,16 @@ class ComparisonView:
         if self.pair and self.active_case == 1:
             self.switch_case(0)
         candidate.cases[0] = self.current_result()
-        self.pair = candidate
-        self.active_case = 0
+        self.bind_pair(candidate, 0)
+        self.note("对比 A    " + primary.path.name + "    /    B    " + candidate.cases[1].path.name)
+        self.switch_case(1)
+
+    def bind_pair(self, pair, active):
+        self.pair = pair
+        self.active_case = active
         self.compare_label.set("切换工况 A / B    F8")
         anchor = self.cut_bar if self.cut_source is not None else self.canvas
         self.pair_bar.pack(side="top", fill="x", before=anchor)
-        self.note("对比 A    " + primary.path.name + "    /    B    " + candidate.cases[1].path.name)
-        self.switch_case(1)
 
     def refresh_pair(self):
         if not self.pair:
@@ -167,6 +188,16 @@ class ComparisonView:
             btn.configure(text=f"{'AB'[i]}   {self.pair.labels[i]}    {value}")
             self.mark(btn, i == self.active_case)
         self.delta.configure(text=self.pair.summary(self.mode == 2))
+
+    def install_result(self, case):
+        self.project, self.folder = case.project, case.path
+        self.data, self.stats, self.volume, self.motion = (
+            case.data,
+            case.stats,
+            case.volume,
+            case.motion,
+        )
+        self.metric.configure(values=self.metric_names(self.motion is not None))
 
     def switch_case(self, index):
         if self.busy or not self.pair or self.active_case == index:
@@ -183,14 +214,7 @@ class ComparisonView:
         factor, metric = self.factor.get(), self.metric.get()
         self.active_case = index
         self.form(case.kind, raw=case.raw, swapping=True)
-        self.project, self.folder = case.project, case.path
-        self.data, self.stats, self.volume, self.motion = (
-            case.data,
-            case.stats,
-            case.volume,
-            case.motion,
-        )
-        self.metric.configure(values=self.metric_names(True))
+        self.install_result(case)
         self.metric.set(metric)
         self.factor.set(factor)
         self.angle = angle

@@ -32,6 +32,7 @@ RAMPS = {
     "热度": ("#fcf3dc", "#fbbe58", "#e8583e", "#741a4b"),
     "青蓝": ("#e5f6f1", "#61c4bd", "#147592", "#1c3061"),
 }
+DIVISIONS = (6, 8, 10, 12, 16, 20, 32, 64, 128)
 DASH = {"实线": (), "虚线": (5, 4), "点线": (1, 4)}
 THEMES = {"深色": ("#192634", "#497e95", "#334858"), "白色": ("#ffffff", "#6596ae", "#dce4eb")}
 FONT = "Microsoft YaHei UI"
@@ -183,7 +184,7 @@ class ViewTools:
                     and all(re.fullmatch("#[0-9a-fA-F]{6}", c) for c in [*colors, *custom])
                     and cfg["pattern"] in DASH
                     and cfg["ramp"] in [*RAMPS, "自定义"]
-                    and cfg["divisions"] in (6, 8, 10, 12, 16, 20, 32, 64, 128)
+                    and cfg["divisions"] in DIVISIONS
                     and type(cfg["grid"]) is bool
                 ):
                     self.colors, self.custom = tuple(colors), tuple(custom)
@@ -299,7 +300,7 @@ class ViewTools:
         custom = ttk.Entry(body, width=37)
         custom.insert(0, " ".join(self.custom))
         custom.grid(row=8, column=0, columnspan=3, sticky="ew")
-        steps = combo(9, "分级数", (6, 8, 10, 12, 16, 20, 32, 64, 128), self.divisions)
+        steps = combo(9, "分级数", DIVISIONS, self.divisions)
         layer = self.layer if self.layer != 2 else 0
 
         def bounds(*_):

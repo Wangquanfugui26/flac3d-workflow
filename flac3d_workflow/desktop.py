@@ -15,7 +15,9 @@ from tkinter import filedialog, messagebox, ttk
 
 from .bookmarks import Bookmarks, zoom_at
 from .cut_view import CutView
-from .comparison_view import ComparisonView, read_result
+from .comparison_view import ComparisonView, read_result, validate_project
+from .workspace_view import WorkspaceView
+from .study import save_json
 from .cases import CASES, OPTIONS, defaults, geometry, prepare, normalize, slope_name
 from .core.grid import preview
 from .core.strata import plan_for
@@ -128,7 +130,16 @@ def tool_icon(icon, color):
 
 
 class Workbench(
-    ComparisonView, CutView, LayerView, Bookmarks, ViewTools, Monitor, Inspection, Publication, Geology
+    WorkspaceView,
+    ComparisonView,
+    CutView,
+    LayerView,
+    Bookmarks,
+    ViewTools,
+    Monitor,
+    Inspection,
+    Publication,
+    Geology,
 ):
     def __init__(self, win, base=None, executable=None):
         self.win = win
@@ -161,6 +172,7 @@ class Workbench(
             ("<Control-n>", lambda: self.new("profile")),
             ("<Control-o>", self.open_project),
             ("<Control-s>", self.save),
+            ("<Control-Shift-S>", self.save_analysis),
             ("<Control-i>", self.import_file),
             ("<Control-b>", self.save_camera),
             ("<F5>", self.start),
@@ -198,13 +210,14 @@ class Workbench(
                 ("新建地表工程", lambda: self.new("profile"), "Ctrl+N"),
                 ("新建台阶式边坡", lambda: self.new("slope"), ""),
                 ("新建矩形巷道", lambda: self.new("road"), ""),
-                ("打开工程…", self.open_project, "Ctrl+O"),
+                ("打开工程或工作区…", self.open_project, "Ctrl+O"),
                 ("导入剖面…", self.import_file, "Ctrl+I"),
                 ("保存工程…", self.save, "Ctrl+S"),
+                ("保存分析工作区…", self.save_analysis, "Ctrl+Shift+S"),
             ],
         )
         self.recent = tk.Menu(file, tearoff=False, postcommand=self.list_projects)
-        file.add_cascade(label="最近工程", menu=self.recent)
+        file.add_cascade(label="最近工程与工作区", menu=self.recent)
         file.add_separator()
         file.add_command(label="退出", command=self.close)
         view = menu(
@@ -447,10 +460,11 @@ class Workbench(
 
     def list_projects(self):
         self.recent.delete(0, "end")
-        for p in sorted(
-            (self.base / "projects").glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True
-        )[:12]:
-            self.recent.add_command(label=p.stem, command=lambda path=p: self.open_project(path))
+        directory = self.base / "projects"
+        files = [p for ext in ("*.json", "*.fwz") for p in directory.glob(ext) if p.is_file()]
+        for p in sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)[:12]:
+            label = ("工作区  ·  " if p.suffix.lower() == ".fwz" else "") + p.stem
+            self.recent.add_command(label=label, command=lambda path=p: self.open_project(path))
 
     def list_history(self):
         self.history.delete(0, "end")
@@ -462,13 +476,12 @@ class Workbench(
             )
 
     def restore(self, path):
-        if self.leave():
-            self.load(path)
+        self.load(path, check_leave=True)
 
     def help(self):
         messagebox.showinfo(
             "工作区操作",
-            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\n在工程对象树中选择几何、地层与材料或计算条件。\n地层 → 绘制分界线，单击加点，右键完成。双击地层编辑参数。\n单击地层图标切换显隐，右键可隔离、定位或全部显示。\nF5 启动求解，F6 进行参数敏感性和网格对照。F7 开关三维剖切，F8 对比工况，F9 打开对比报告。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。Ctrl+B 保存视角，可一并保存剖切。\n单击锁定单元读数，Esc 解除。右键可布点、切换网格或出图。\n测点模式下单击中剖面布点，勾选对比，点击曲线定位计算步。\n坐标为模型局部坐标。变形倍数仅影响显示。",
+            "Ctrl+I 导入 DXF、CSV、PNG 或 JPG。\nCtrl+S 保存模型参数。Ctrl+Shift+S 保存计算结果与视图。Ctrl+O 打开工程或工作区。\n在工程对象树中选择几何、地层与材料或计算条件。\n地层 → 绘制分界线，单击加点，右键完成。双击地层编辑参数。\n单击地层图标切换显隐，右键可隔离、定位或全部显示。\nF5 启动求解，F6 进行参数敏感性和网格对照。F7 开关三维剖切，F8 对比工况，F9 打开对比报告。\n显示可设颜色与色阶，视图菜单可开关单元边线。\n三维左键旋转，中键平移，滚轮缩放，双击全图。Ctrl+B 保存视角，可一并保存剖切。\n单击锁定单元读数，Esc 解除。右键可布点、切换网格或出图。\n测点模式下单击中剖面布点，勾选对比，点击曲线定位计算步。\n坐标为模型局部坐标。变形倍数仅影响显示。",
         )
 
     def refresh_console(self):
@@ -681,12 +694,19 @@ class Workbench(
     def open_project(self, path=None):
         if not path:
             path = filedialog.askopenfilename(
-                initialdir=self.base / "projects", filetypes=[("工程文件", "*.json")]
+                initialdir=self.base / "projects",
+                filetypes=[
+                    ("工程或工作区", "*.json *.fwz"),
+                    ("分析工作区", "*.fwz"),
+                    ("工程文件", "*.json"),
+                ],
             )
         if path:
+            if Path(path).suffix.lower() == ".fwz":
+                return self.open_analysis(Path(path))
             try:
                 info = json.loads(Path(path).read_text(encoding="utf8"))
-                prepare(info["kind"], info["params"])
+                validate_project(info["kind"], info["params"])
                 if not self.leave():
                     return
                 self.form(info["kind"], raw=info["params"])
@@ -708,11 +728,10 @@ class Workbench(
             )
             if not path:
                 return False
+            if Path(path).suffix.lower() == ".fwz":
+                raise ValueError("保存工程请选择 .json，保存工作区请用 Ctrl+Shift+S")
+            save_json(Path(path), dict(kind=self.kind, params=self.raw()))
             self.project = Path(path)
-            self.project.write_text(
-                json.dumps(dict(kind=self.kind, params=self.raw()), ensure_ascii=False, indent=2),
-                encoding="utf8",
-            )
             self.status.configure(text="已保存   " + self.project.name, fg=TEAL)
             self.dirty = False
             return True
@@ -864,7 +883,7 @@ class Workbench(
     def rename(self, *_):
         self.dirty = True
         self.tree.item("root", text=self.name.get() or NAMES[self.kind])
-        self.win.title(f"{self.name.get()}    —    岩土工作台 0.19.0")
+        self.win.title(f"{self.name.get()}    —    岩土工作台 0.20.0")
 
     def node_names(self):
         self.sync_layer_tree()
@@ -1035,6 +1054,9 @@ class Workbench(
         ttk.Button(compare, textvariable=self.compare_label, command=self.compare_result).pack(
             side="left", expand=True, fill="x", padx=5, pady=(0, 2)
         )
+        ttk.Button(self.prop, text="保存工作区…    Ctrl+Shift+S", command=self.save_analysis).pack(
+            fill="x", padx=5, pady=(0, 2)
+        )
         self.inspector()
 
     def mark(self, b, active):
@@ -1122,14 +1144,13 @@ class Workbench(
         if path:
             self.restore(Path(path))
 
-    def load(self, path):
+    def load(self, path, *, check_leave=False):
         try:
             record = read_result(path)
+            if check_leave and not self.leave():
+                return
             self.form(record.kind, raw=record.raw)
-            self.motion = record.motion
-            self.metric.configure(values=self.metric_names(self.motion is not None))
-            self.volume = record.volume
-            self.data, self.folder, self.stats = record.data, record.path, record.stats
+            self.install_result(record)
             self.layer = 3 if record.road else 1
             self.slider.set(0)
             self.win.update_idletasks()
@@ -1141,10 +1162,13 @@ class Workbench(
 
     def open_dir(self):
         if self.folder:
+            folder = self.folder
+            if folder.parent.suffix.lower() == ".fwz" and not folder.is_dir():
+                folder = folder.parent.parent
             if os.name == "nt":
-                os.startfile(self.folder)
+                os.startfile(folder)
             else:
-                webbrowser.open(self.folder.as_uri())
+                webbrowser.open(folder.resolve().as_uri())
 
     def close(self):
         if getattr(self, "research", None) and self.research.win.winfo_exists():

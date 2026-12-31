@@ -151,22 +151,32 @@ class Bookmarks:
         self.remove_menu = tk.Menu(self.saved_menu, tearoff=False)
         view.add_cascade(label="已保存的视角", menu=self.saved_menu)
 
-    def save_camera(self, name=None, *, include_cut=True):
-        if not getattr(self, "param", None) or not math.isfinite(self.scale) or self.scale <= 0:
-            self.status.configure(text="请先打开有效的模型")
-            return
+    def camera_state(self, include_cut=True):
         cut = None
         if self.cut_source is not None and include_cut:
             # A slider event may still be waiting for its coalesced redraw.
             self.apply_cut()
             if self.cut_source is None:
-                return
+                return None
             cut = dict(
                 axis=self.volume["cut_axis"],
                 percent=self.cut_slider.get(),
                 keep_high=self.volume["keep_high"],
                 bounds=bounds(self.cut_source),
             )
+        view = dict(angle=self.angle, zoom=self.zoom, offset=[float(v / self.scale) for v in self.pan])
+        if cut:
+            view["cut"] = cut
+        return view
+
+    def save_camera(self, name=None, *, include_cut=True):
+        if not getattr(self, "param", None) or not math.isfinite(self.scale) or self.scale <= 0:
+            self.status.configure(text="请先打开有效的模型")
+            return
+        view = self.camera_state(include_cut)
+        if view is None:
+            return
+        cut = view.get("cut")
         if name is None and cut:
             answer = SaveCutDialog(self.win, cut).result
             if answer is None:
@@ -183,11 +193,9 @@ class Bookmarks:
                 "保存视角", f"替换已有视角“{name}”？", parent=self.win
             ):
                 return
-            views[name] = dict(
-                angle=self.angle, zoom=self.zoom, offset=[float(v / self.scale) for v in self.pan]
-            )
-            if cut and include_cut:
-                views[name]["cut"] = cut
+            if not include_cut:
+                view.pop("cut", None)
+            views[name] = view
             self.views_path.parent.mkdir(parents=True, exist_ok=True)
             save_json(self.views_path, validate(views))
             self.status.configure(text=f"已保存视角    /    {name}")
@@ -261,6 +269,13 @@ class Bookmarks:
             self.show(1)
         if not cut:
             self.reset_cut()
+        if not self.apply_camera(saved):
+            return
+        info = "    ·    " + cut_description(cut) if cut else ""
+        self.status.configure(text=f"已恢复视角    /    {name}{info}")
+
+    def apply_camera(self, saved):
+        cut = saved.get("cut")
         self.draw_line = self.line_drag = self.pin = self.pin_item = None
         self.angle = tuple(saved["angle"]) if saved["angle"] is not None else None
         self.view.set(next((key for key, value in VIEWS.items() if value == self.angle), "自由旋转"))
@@ -270,10 +285,9 @@ class Bookmarks:
             self.open_cut(cut["percent"], cut["keep_high"], axis=cut["axis"])
         # Packing the controls changes the canvas height and therefore scale.
         if cut and self.cut_source is None:
-            return
+            return False
         self.win.update_idletasks()
         self.draw()
         self.pan = [v * self.scale for v in saved["offset"]]
         self.draw()
-        info = "    ·    " + cut_description(cut) if cut else ""
-        self.status.configure(text=f"已恢复视角    /    {name}{info}")
+        return True

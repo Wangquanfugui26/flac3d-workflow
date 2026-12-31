@@ -201,6 +201,27 @@ def test_native_pair(window, tmp_path, monkeypatch):
     app.compare_recent.invoke(1)
     root.update()
     assert app.folder == a and app.pair
+    # A paired workspace carries both uncut volumes and its own probe list.
+    app.add_point([20.0, 28.5])
+    app.add_point([20.0, 29.5])
+    app.point.current(0)
+    app.metric.current(3)
+    app.draw()
+    expected = app.capture()
+    archive = tmp_path / "巷道 对照.fwz"
+    assert app.save_analysis(archive), app.status["text"]
+    app.new("slope")
+    assert app.open_project(archive), app.status["text"]
+    root.update()
+    assert app.active_case == 1 and app.point.current() == 0 and app.metric.current() == 3
+    assert app.capture().limits == expected.limits and app.view_points == [[20, 28.5], [20, 29.5]]
+    assert app.capture().pair_chart.zones == expected.pair_chart.zones
+    for i in (0, 1):
+        np.testing.assert_array_equal(app.capture().pair_chart.series[i], expected.pair_chart.series[i])
+    np.testing.assert_array_equal(app.volume["ids"], expected.volume["ids"])
+    app.compare_result()
+    root.update()
+    assert app.active_case == 0 and not app.raw()["probes"] and len(app.view_points) == 2
     app.show(0)
     assert app.pair is None and app.volume is not None
     assert not errors

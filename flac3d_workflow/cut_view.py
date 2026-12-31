@@ -14,6 +14,14 @@ SIDES = {
 ANGLES = {"X": ((-65, 17), (65, 17)), "Y": ((30, 24), (150, 24)), "Z": ((25, -57), (25, 57))}
 
 
+def plane_coordinate(volume, motion, axis, percent):
+    if axis == "Y" and percent == 50:
+        return float(motion["levels"][1])
+    coords = volume["faces"][:, :, "XYZ".index(axis)]
+    lo, hi = coords.min(), coords.max()
+    return float(lo + (hi - lo) * (percent / 100))
+
+
 class CutView:
     def setup_cut(self, parent):
         self.cut_source = None
@@ -142,12 +150,8 @@ class CutView:
         high = self.cut_side.current() == 0
         axis = self.cut_axis.get()[0]
         dim = "XYZ".index(axis)
-        coords = self.cut_source["faces"][:, :, dim]
-        lo, hi = coords.min(), coords.max()
         percent = self.cut_slider.get()
-        value = float(lo + (hi - lo) * (percent / 100))
-        if axis == "Y" and percent == 50:
-            value = float(self.motion["levels"][1])
+        value = plane_coordinate(self.cut_source, self.motion, axis, percent)
         yaw, pitch = map(math.radians, self.angle)
         look = (math.sin(yaw) * math.cos(pitch), -math.cos(yaw) * math.cos(pitch), math.sin(pitch))
         turn = orient and look[dim] * (-1 if high else 1) < 0.35
