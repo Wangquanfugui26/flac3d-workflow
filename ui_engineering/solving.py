@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PySide6 import QtCore as C, QtWidgets as W
 from solve_worker import validate_input
+from strength import COMPARISON, save_comparison
 from controls import icon, case_id
 from flac3d_workflow.study import write_atomic
 import math
@@ -56,7 +57,15 @@ def run_item(folder):
             for p in points
         ):
             return None
-        return dict(files=[str(folder)], origin=raw["origin"], points=points, name=raw["name"], run=True)
+        compare = raw.get("comparison") is True and (folder / COMPARISON).is_file()
+        return dict(
+            files=[str(folder / COMPARISON if compare else folder)],
+            origin=raw["origin"],
+            points=points,
+            name=raw["name"],
+            run=True,
+            comparison=compare,
+        )
     except (OSError, ValueError, KeyError, OverflowError):
         return None
 
@@ -77,6 +86,7 @@ class Solve(C.QObject):
         self.root = RUNS
         self.proc = None
         self.last = None
+        self.variant = None
         self.folder = None
         self.lines = []
         self.owner = None
@@ -119,6 +129,9 @@ class Solve(C.QObject):
         a = self.ui
         if self.busy or not a.s:
             return
+        if a.strength.dirty:
+            a.strength.review()
+            return
         case = a.s.case
         origin = case_id(a.s, a.s.index)
         ident = "工况 " + origin
@@ -148,7 +161,7 @@ class Solve(C.QObject):
         if question == W.QMessageBox.Yes:
             self.start(kind, raw, Path(f).name, raw.get("probes", []))
 
-    def start(self, kind, raw, label, points, origin="A"):
+    def start(self, kind, raw, label, points, origin="A", variant=None):
         if self.busy:
             return False
         a = self.ui
@@ -178,11 +191,14 @@ class Solve(C.QObject):
         except Exception as exc:
             a.msg("未启动求解   ·   " + str(exc))
             return False
+        self.variant = variant
         self.lock = lock
         self.folder = folder
         self.kind = kind
         self.origin = origin
         self.name = ("巷道" if kind == "road" else "边坡") + f" {origin} · {now:%m%d %H%M%S}"
+        if variant:
+            self.name = f"边坡对比 · {now:%m%d %H%M%S}"
         self.points = [list(p) for p in points]
         self.owner = (a.current, a.s.index)
         self.finished_ok = False
@@ -283,7 +299,22 @@ class Solve(C.QObject):
                 "计算未通过   ·   " + (self.failure or diagnostic[-350:] or f"进程退出码 {code}")
             )
         meta = dict(name=self.name, origin=self.origin, points=self.points)
-        item = dict(files=[str(self.folder)], run=True, **meta)
+        target = self.folder
+        if self.variant:
+            from flac3d_workflow.comparison_view import read_result
+
+            try:
+                if self.owner != (a.current, a.s.index):
+                    raise ValueError("原工况已切换")
+                target = save_comparison(
+                    self.folder, a.s.case, read_result(self.folder), self.variant, self.points
+                )
+                meta["comparison"] = True
+                self.log("已保存 A/B 对比工作区   ·   " + str(target))
+            except Exception as exc:
+                self.last = "error"
+                return self.retain(f"新结果已另存，未自动配对   ·   {exc}")
+        item = dict(files=[str(target)], run=True, **meta)
         old = a.current
         a.catalog.append(item)
         a.library.addItem(self.name)
@@ -295,9 +326,11 @@ class Solve(C.QObject):
             self.last = "error"
             return self.retain(detail)
         self.last = "done"
-        self.owner = (a.current, 0)
+        self.owner = (a.current, a.s.index)
         seconds = self.elapsed.elapsed() / 1000
         self.log(f"已载入计算结果  ·  {seconds:.1f} s")
+        if self.variant:
+            self.log(a.s.pair.summary(False))
         try:
             write_atomic(
                 self.folder / "qt-run.json",
@@ -306,9 +339,9 @@ class Solve(C.QObject):
             )
         except OSError as exc:
             self.log(f"结果已保存，但最近计算索引未写入   ·   {exc}")
-        a.msg(
-            f"FLAC3D 完成   ·   {self.name}   ·   {a.s.case.stats['zones']:,} 单元   ·   {seconds:.1f} s"
-        )
+        a.msg(f"FLAC3D 完成   ·   {self.name}   ·   {a.s.case.stats['zones']:,} 单元   ·   {seconds:.1f} s")
+        if self.variant:
+            a.msg(f"计算完成    ·    {a.s.pair.summary(False)}    ·    F8 切换 A/B 云图")
         a.foot.setToolTip(str(self.folder))
 
     def retain(self, text):
@@ -361,7 +394,16 @@ class Solve(C.QObject):
         a = self.ui
         b = a.commands["solve"]
         busy = self.busy
-        title = "停止计算" if busy else "计算工况 " + "AB"[a.s.index] if a.s.pair else "开始计算"
+        a.strength.setEnabled(not busy)
+        title = (
+            "停止计算"
+            if busy
+            else "复制并计算"
+            if a.strength.dirty
+            else "计算工况 " + "AB"[a.s.index]
+            if a.s.pair
+            else "开始计算"
+        )
         b.setText(title)
         b.setToolTip("只停止本窗口本次计算" if busy else title + "   ·   FLAC3D   F5")
         b.setAccessibleName(b.toolTip())

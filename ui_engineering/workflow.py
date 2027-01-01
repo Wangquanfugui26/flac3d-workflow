@@ -62,7 +62,12 @@ class Workflow:
             "在 0.20 打开输入副本",
         )
         command(
-            "material", "材料赋参", lambda: self.bridge("rock"), "layers", "建模", "在 0.20 编辑材料副本"
+            "material",
+            "材料赋参",
+            lambda: self.strength.focus_layer(),
+            "layers",
+            "建模",
+            "在 0.20 编辑材料副本",
         )
         command("isolate", "仅显此层", self.isolate, "isolate", "建模", "隔离当前材料表面")
         command(
@@ -189,6 +194,11 @@ class Workflow:
                 )
             )
         self.extra.setToolTip("从输入计算、控制台与高级研究" if self.stage == "求解" else "更多导出选项")
+        material = self.commands["material"]
+        material.setToolTip("在 0.20 编辑材料副本" if s.case.road else "选中岩层，编辑黏聚力与内摩擦角")
+        material.setAccessibleName(material.toolTip())
+        if not s.case.road and material.text():
+            material.setText("编辑强度")
         self.solve.sync()
         self.coords.setVisible(self.width() > 800)
         self.mode.setText(
@@ -379,9 +389,7 @@ class Workflow:
             "建模": ("material", self.stratum) if self.context in ("material", "cell") else ("body", -1),
             "网格": ("zones", -1),
             "求解": ("case", s.index),
-            "结果": ("point", s.probe)
-            if self.context == "point" and s.probe >= 0
-            else ("field", s.field),
+            "结果": ("point", s.probe) if self.context == "point" and s.probe >= 0 else ("field", s.field),
             "报告": ("report", -1),
         }[self.stage]
         obj = self.nodes[current]
@@ -486,5 +494,6 @@ class Workflow:
         )
 
     def props(self):
+        self.strength.bind()
         self.scroll.populate(self)
         self.update_tools()

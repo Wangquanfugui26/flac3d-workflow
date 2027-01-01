@@ -7,6 +7,7 @@ from controls import case_id, row, text, btn, icon, combo, line, Plot, STYLE
 from results import Session, key_value, label
 from workflow import Workflow
 from solving import Solve, recent_runs, run_item
+from strength_editor import StrengthEditor
 from inspector import PropertyGrid
 from scene import Scene
 from annotations import VIEWS
@@ -83,9 +84,7 @@ class Workbench(Workflow, W.QMainWindow):
         self.library.setMinimumContentsLength(10)
         self.library.setToolTip("切换计算项目")
         self.leftbtn = btn("", lambda: self.toggle_panel(self.left), "left", "切换工程树   Ctrl+1", "top")
-        self.rightbtn = btn(
-            "", lambda: self.toggle_panel(self.right), "right", "切换属性   Ctrl+2", "top"
-        )
+        self.rightbtn = btn("", lambda: self.toggle_panel(self.right), "right", "切换属性   Ctrl+2", "top")
         self.focusbtn = btn("专注", self.focus_view, "focus", "专注模式   F11", "focus", True)
         add(l, None, self.library)
         l.addSpacing(9)
@@ -180,6 +179,8 @@ class Workbench(Workflow, W.QMainWindow):
         self.right.setMinimumWidth(194)
         self.foldprops = btn("", self.fold_properties, "fold", "折叠或展开所有属性组", "rowAction")
         top.addWidget(self.foldprops)
+        self.strength = StrengthEditor(self)
+        l.addWidget(self.strength)
         self.scroll = PropertyGrid()
         l.addWidget(self.scroll, 1)
         self.horizontal.setStretchFactor(1, 1)
@@ -428,6 +429,7 @@ class Workbench(Workflow, W.QMainWindow):
             self.s.release()
         if self.restore_layout:
             self.focus_view()
+        self.strength.clear()
         self.current = index
         self.library.setCurrentIndex(index)
         self.s = new
@@ -471,7 +473,6 @@ class Workbench(Workflow, W.QMainWindow):
 
     def refresh(self, full=False, fit=False):
         s = self.s
-        c = s.case
         preview = self.stage in ("建模", "网格")
         self.timeline.setVisible(self.stage == "结果")
         self.transport_rule.setVisible(self.stage == "结果")
@@ -500,7 +501,7 @@ class Workbench(Workflow, W.QMainWindow):
                 b.setText(case_id(s, i) + "  " + (s.pair.labels[i] if s.pair else "当前工况"))
         for n, b in self.steps.items():
             b.setChecked(n == self.stage)
-        self.summary.setText(key_value(c))
+        self.update_summary()
         self.summary.setVisible(True)
         if full:
             self.build_tree()
@@ -510,8 +511,12 @@ class Workbench(Workflow, W.QMainWindow):
         self.update_tools()
         self.msg(
             {
-                "建模": "当前显示归档几何与材料   ·   编辑将打开独立 0.20 副本",
-                "求解": "F5 用当前工况输入启动 FLAC3D   ·   新结果将另存",
+                "建模": "选择岩层或单元   ·   右侧修改强度并复制为新工况"
+                if not s.case.road
+                else "当前显示归档几何与材料   ·   编辑将打开独立 0.20 副本",
+                "求解": "原工况保留   ·   待复制的岩层参数尚未计算"
+                if self.strength.dirty and not self.solve.busy
+                else "F5 用当前工况输入启动 FLAC3D   ·   新结果将另存",
                 "报告": "选择输出格式   ·   PNG 包含完整视图、图例与比例尺",
                 "网格": "已计算的体网格   ·   单击表面或切面查询单元",
                 "项目": "只读浏览   ·   可打开工作区或已有结果目录",
@@ -520,6 +525,10 @@ class Workbench(Workflow, W.QMainWindow):
                 "左键旋转    ·    中键平移    ·    滚轮缩放    ·    双击全图    |    计算步不代表物理时间",
             )
         )
+
+    def update_summary(self):
+        pending = self.strength.dirty or (self.solve.busy and self.solve.variant)
+        self.summary.setText(("原结果   " if pending else "") + key_value(self.s.case))
 
     def render(self, fit=False):
         s = self.s
@@ -545,11 +554,7 @@ class Workbench(Workflow, W.QMainWindow):
                 b.setToolTip(name)
         self.facebtn.setText("正对切面" if self.width() >= 1170 else "正对")
         pcs = [
-            (
-                self.materials()[self.stratum]["name"]
-                if self.context in ("material", "cell")
-                else "断面几何"
-            )
+            (self.materials()[self.stratum]["name"] if self.context in ("material", "cell") else "断面几何")
             if self.stage == "建模"
             else "体网格"
             if self.stage == "网格"
@@ -721,6 +726,7 @@ class Workbench(Workflow, W.QMainWindow):
             return
         if s.cut:
             s._cut(i, s.axis, s.pct, s.high)
+        self.strength.clear()
         s.index = i
         self.view.hidden = set()
         s.selected = None
@@ -1009,11 +1015,11 @@ def bridge(action, filename):
 
 def catalog():
     path = HOME / "原型" / "catalog.json"
-    if path.is_file():
-        return json.loads(path.read_text(encoding="utf8")) + recent_runs()
-    return [
-        {"name": f.stem, "files": [str(f)]} for f in (HOME / "projects").glob("*.fwz")
-    ] + recent_runs()
+    items = json.loads(path.read_text(encoding="utf8")) if path.is_file() else []
+    for f in sorted((HOME / "projects").glob("*.fwz")):
+        if not any(item["files"] == [str(f)] for item in items):
+            items.append(dict(name=f.stem, files=[str(f)]))
+    return items + recent_runs()
 
 
 if __name__ == "__main__":

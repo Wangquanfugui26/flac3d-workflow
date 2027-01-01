@@ -11,6 +11,7 @@ from flac3d_workflow.cut_view import plane_coordinate
 from flac3d_workflow.motion import displaced
 from flac3d_workflow.viewport import LAYERS, UNITS, RAMPS, palette
 from flac3d_workflow.workspace import read_workspace
+from strength import changed_layer
 from flac3d_workflow.study import write_atomic, save_json
 from flac3d_workflow.pair_report import PairReport
 
@@ -137,8 +138,17 @@ class Session:
                 if point not in self.points:
                     self.points.append(point)
             self.probe = 0 if self.points else -1
+        self.strength_layer = None
         if self.pair:
             self.pair.probes = self.points
+            if self.workspace:
+                self.strength_layer = changed_layer(*self.cases)
+                if self.strength_layer is not None:
+                    self.pair.labels = ("原工况", "新工况")
+                    if source.get("comparison") or state.get("qt_strength_compare"):
+                        self.ramp = "Cividis"
+                    if source.get("comparison"):
+                        self.cases[1].path = paths[0].parent
         # No global references to result arrays after closing a project.
         self._cut = lru_cache(maxsize=4)(self._make_cut)
         self._samples = lru_cache(maxsize=32)(self._sample)
@@ -216,9 +226,7 @@ class Session:
                 path, lambda stream: write_pair_csv(stream, self.pair, self.probe), encoding="utf-8-sig"
             )
         elif path.suffix.lower() == ".json":
-            save_json(
-                path, {"kind": self.case.kind, "params": {**self.case.raw, "probes": self.points}}
-            )
+            save_json(path, {"kind": self.case.kind, "params": {**self.case.raw, "probes": self.points}})
         else:
             raise ValueError("文件类型不匹配")
 

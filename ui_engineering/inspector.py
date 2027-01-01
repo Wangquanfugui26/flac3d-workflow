@@ -2,6 +2,7 @@
 
 from PySide6 import QtWidgets as W, QtGui as G, QtCore as C
 from controls import case_id, combo, icon
+from strength import display, layer_name, strengths
 from typography import font, number, width, DATA
 from results import FIELDS, SAFE_RAMPS
 from flac3d_workflow.motion import STATE
@@ -103,9 +104,7 @@ class PropertyGrid(W.QTreeWidget):
         self.closed = set()
         self.sections = {}
         self.values = {}
-        self.itemExpanded.connect(
-            lambda row: self.closed.discard((self.page, self.group_key(row.text(0))))
-        )
+        self.itemExpanded.connect(lambda row: self.closed.discard((self.page, self.group_key(row.text(0)))))
         self.itemCollapsed.connect(lambda row: self.closed.add((self.page, self.group_key(row.text(0)))))
         self.itemDoubleClicked.connect(self.copy_cell)
 
@@ -200,9 +199,7 @@ class PropertyGrid(W.QTreeWidget):
         if point:
             title = f"测点   M{s.probe + 1}"
         if mat and selected is None:
-            title = "材料   /   " + (
-                raw["strata"][a.stratum]["name"] if raw.get("strata") else "均质材料"
-            )
+            title = "材料   /   " + (raw["strata"][a.stratum]["name"] if raw.get("strata") else "均质材料")
         role = "idTitle" if selected is not None or point else "heading"
         if a.prophead.objectName() != role:
             a.prophead.setObjectName(role)
@@ -254,6 +251,25 @@ class PropertyGrid(W.QTreeWidget):
                         next(v for (_, k, _), v in results(c).items() if k == "候选带触及边界"),
                     )
 
+            if (
+                kind == "结果"
+                and s.strength_layer is not None
+                and selected is None
+                and not point
+                and not cut
+            ):
+                first, second = s.cases
+                idx = s.strength_layer
+                group("强度对比   ·   A → B")
+                add("A  原工况 Fs", f"{first.value():.5f}", raw=first.value())
+                add("B  新工况 Fs", f"{second.value():.5f}", raw=second.value())
+                delta = second.value() - first.value()
+                add("Fs 变化", f"{delta:+.5f}", raw=delta)
+                if first.value() > 0:
+                    add("相对变化", f"{delta / first.value():+.2%}")
+                add("岩层", layer_name(first.raw, idx))
+                for j, (title0, unit) in enumerate((("黏聚力", "kPa"), ("内摩擦角", "°"))):
+                    add(title0, " → ".join(display(strengths(case.raw, idx)[j]) for case in s.cases), unit)
             if selected is not None:
                 i = selected
                 if kind == "结果":
@@ -281,7 +297,7 @@ class PropertyGrid(W.QTreeWidget):
                 if mat or selected is not None:
                     layers = raw.get("strata") or [raw]
                     material = layers[a.stratum]
-                    group("材料参数")
+                    group("材料参数" if c.road else "当前材料 · 已归档")
                     add("名称", material.get("name", "均质") if raw.get("strata") else "均质材料")
                     add("本构", material.get("law", "Mohr-Coulomb"))
                     for field, title, u in (
@@ -318,7 +334,16 @@ class PropertyGrid(W.QTreeWidget):
                     for name, n in data["strata_counts"].items():
                         add(name, f"{n:,}")
             elif kind == "求解":
-                group("工况   " + case_id(s, s.index))
+                if a.solve.busy and a.solve.variant:
+                    v = a.solve.variant
+                    group("新工况   ·   计算中")
+                    add("岩层", v.name)
+                    add("黏聚力", display(v.after[0]), "kPa")
+                    add("内摩擦角", display(v.after[1]), "°")
+                    add("安全系数 Fs", "待计算")
+                    group("原结果   ·   仅供对照")
+                else:
+                    group("工况   " + case_id(s, s.index))
                 add("求解器", "FLAC3D 7")
                 add("类型", "开挖" if c.road else "强度折减")
                 if c.road:
@@ -386,7 +411,7 @@ class PropertyGrid(W.QTreeWidget):
                 )
                 if s.magnification:
                     add("显示倍数", f"× {s.magnification:g}")
-                if s.pair:
+                if s.pair and s.strength_layer is None:
                     group("工况对比   ·   " + ("移近量" if c.road else "Fs"))
                     for j, case in enumerate(s.cases):
                         add(
