@@ -1,0 +1,4 @@
+# Windows preview, tested with CPython 3.12 x64. Install the project as well.
+PySide6-Essentials==6.8.3
+pyvista==0.46.4
+vtk==9.4.2

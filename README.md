@@ -1,5 +1,7 @@
 # flac3d-workflow
 
+**[开发分支 · Qt/VTK 岩土工作台](ui_engineering/README.md)**　从现有工作区选择工况，按 F5 调用本机 FLAC3D，在同一窗口查看三维云图、剖切、单元读数和测点曲线。Windows 源码预览独立运行，正式桌面入口仍为 0.20.0。
+
 **[岩土工作台 0.20.0 使用指南](docs/desktop.md)** · 安装后运行 `flac3d-desktop`，导入地表剖面或使用台阶式边坡、矩形和圆形巷道示例。每个台阶的高度、坡面角和平台宽度可分别编辑，界面自动计算整体边坡角。支持三维单元查询、节点变形回放、多测点对比和科研出图。用 `python -m pip install ".[video]"` 可选装 MP4 编码依赖。
 
 **[保存分析工作区](docs/desktop.md#保存与重开分析工作区)** · 在云图或回放中按 Ctrl+Shift+S，保存单工况或 A、B 两份结果。按 Ctrl+O 打开 `.fwz`，就能接着上次的切面、色阶、回放步和测点分析，无需重新求解。[剖面示例](examples/terrace_profile.csv) · [实机记录](docs/verification-0.20.md)

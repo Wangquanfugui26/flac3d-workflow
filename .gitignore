@@ -54,6 +54,7 @@ htmlcov/
 # Generated reports
 *.html
 !docs/*.html
+!ui_engineering/review.html
 runs/
 batch_results/
 *.his

@@ -1,0 +1,53 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>岩土工作台 · V4 字体与 Qt 求解验收</title>
+<style>
+*{box-sizing:border-box}body{font:14px/1.65 "Segoe UI","Microsoft YaHei UI",sans-serif;margin:0;background:#f5f7f9;color:#18303e}header{background:#20303d;color:#fff;padding:14px 2.6vw;font-size:16px;font-weight:600}main{max-width:1900px;margin:auto;padding:0 2.6vw 45px}nav,section,.flex{display:flex;gap:10px;flex-wrap:wrap;align-items:center}nav{padding:16px 0 8px}a{color:#006a65;text-decoration:none}a:hover{text-decoration:underline}button,select{font:inherit;padding:4px 12px;border-radius:4px;border:1px solid #cdd8dd;color:#233746;background:#fff;cursor:pointer}button[aria-pressed=true]{background:#096f6a;color:white;border-color:#096f6a}button:hover,select:hover{border-color:#0e736e}.flex{margin-left:auto;gap:3px}figure{margin:0;min-width:0;flex:1}figcaption{margin:7px 0;color:#254658}img{display:block;width:100%;box-shadow:0 0 0 1px #d7e1e5;cursor:zoom-in}figcaption a{float:right}p{margin:7px 0 12px;color:#3c5363}code,kbd{font:14px Consolas,"Microsoft YaHei UI",monospace;color:#075b59}kbd{border:1px solid #d1dde3;border-radius:3px;padding:1px 5px;background:white}h2{font-weight:600;font-size:17px;margin:23px 0 8px;border-top:1px solid #d6e0e5;padding-top:12px}table{width:100%;border-collapse:collapse;white-space:nowrap;background:#fff}td,th{text-align:left;padding:7px 12px;border-bottom:1px solid #e4e9ed}th{font-weight:600;color:#3c5363}td:nth-child(2),td:nth-child(3),td:nth-child(4){font-family:Consolas,"Microsoft YaHei UI"}#detail{background:#e8f1f1;color:#105650;padding:7px 12px}small{font-size:13px;color:#506271} @media(max-width:850px){section{display:block}.flex{margin:0}nav{gap:5px}}
+</style>
+<header>岩土工作台　/　V4 字体与 Qt 求解验收</header>
+<main>
+<nav><select id="scene" aria-label="工况"><option value="tunnel">巷道剖切 · #2531</option><option value="slope">边坡应力</option><option value="log">求解日志</option><option value="material">材料参数</option><option value="dense">5,440 单元网格</option><option value="focus">专注模式</option></select>
+<select id="size" aria-label="客户区"><option value="1366">1366 × 768</option><option value="1920">1920 × 1080</option></select>
+<select id="dpi" aria-label="有效缩放"><option>150%</option><option>125%</option><option>100%</option></select>
+<div class="flex" id="mode"><button data-mode="both">并排</button><button data-mode="original">原 V4</button><button data-mode="type">字体优化后</button></div></nav>
+<p id="detail"></p>
+<section>
+<figure id="original"><figcaption>原 V4<a target="_blank">打开原图 ↗</a></figcaption><a target="_blank"><img alt="V4 字体优化前"></a></figure>
+<figure id="type"><figcaption>字体优化后<a target="_blank">打开原图 ↗</a></figcaption><a target="_blank"><img alt="同一工况字体优化后"></a></figure>
+</section>
+<p>按 <kbd>1</kbd> 和 <kbd>2</kbd> 原位切换，按 <kbd>0</kbd> 恢复并排。点击图片查看原始像素。上方保留迁移求解功能前的纯字体对照。</p>
+<p>六档窗口各拍摄六个场景。实机读取 Qt 字形，英文使用 Segoe UI，中文使用 Microsoft YaHei UI，工程读数与日志使用 Consolas。两版相机、有效视口、原始 ID、场量、网格点和颜色均相同。<a href="字体对照/glyphs.json">查看逐项记录</a></p>
+<small>Windows 原生 Qt 与 VTK 帧缓冲截图。按进程设置 100%、125%、150% 有效缩放，保留系统设置。1366 宽在 150% 时实际为 1367 像素。未测试跨屏热切换。</small>
+<h2>Qt 直接求解　/　本机 FLAC3D 7</h2>
+<p>在「求解」点击计算当前工况，或按 <kbd>F5</kbd>。计算期间日志显示实际阶段，原视图保留至校验完成。巷道自动打开竖向位移，边坡打开剪应变增量。新结果按单工况保存，原对照工程独立保留。</p>
+<div style="overflow:auto"><table><thead><tr><th>实算工况</th><th>体单元</th><th>复算值</th><th>第 760 步 M1 竖向应力</th><th>求解证据</th></tr></thead><tbody id="jobs"></tbody></table></div>
+<p>另用「从工程输入计算」选取中文路径中的矩形巷道 A 输入。<span id="rect"></span>　<a href="Qt实算/rect-result.png" target="_blank">打开实算云图</a>　<a href="Qt实算/rect.json" target="_blank">核查记录</a></p>
+<p>三组关键指标、体单元编号和三维场量与原工况一致。圆形巷道和边坡的剖面数组最大绝对差分别为 4.44×10⁻¹⁶ 和 1.14×10⁻¹³。</p>
+<p>下图为本轮新算产生的终态和失稳端云图。回放步数不代表真实时间。对照值只用于检查工作流和数据传递。</p>
+<section><figure><figcaption>圆形巷道　·　开挖终态竖向位移</figcaption><a href="Qt实算/road-result.png" target="_blank"><img alt="圆形巷道实算" src="Qt实算/road-result.png"></a></figure><figure><figcaption>边坡　·　失稳端剪应变增量</figcaption><a href="Qt实算/slope-result.png" target="_blank"><img alt="边坡实算" src="Qt实算/slope-result.png"></a></figure></section>
+</main>
+<script>
+const D=__DATA__, $=s=>document.getElementById(s);
+$('rect').textContent=D.rect.zones[1]+' 个单元，顶底板移近量 '+D.rect.closure[1]+' mm。';
+let mode="both";
+function render(){
+ const k=$('size').value+'-'+parseInt($('dpi').value),s=$('scene').value,row=D.measures[k][s];
+ for(const v of ['original','type']){
+  const f=$(v),file='字体对照/'+v+'-'+k+'-'+s+'.png';
+  f.hidden=mode!=='both'&&mode!==v;
+  f.querySelector("img").src=file;f.querySelectorAll('a').forEach(a=>a.href=file);
+ }
+ for(const b of $('mode').children)b.setAttribute('aria-pressed',mode===b.dataset.mode);
+ $('detail').textContent='实拍 '+row.raster.join(' × ')+' px　　有效视口 '+row.viewport.join(' × ')+' px　　'+row.dpi+' DPI　　两版有效面积差 0 px²';
+}
+for(const id of ['size','dpi','scene'])$(id).onchange=render;
+for(const b of $('mode').children)b.onclick=()=>{mode=b.dataset.mode;render()};
+document.addEventListener("keydown",e=>{if(e.ctrlKey||e.metaKey||e.altKey||e.target.tagName==='SELECT')return;let m=({'0':'both','1':'original','2':'type'})[e.key];if(m){mode=m;render()}});
+for(const n of ['road','slope']){
+ const r=D.jobs[n],road=n==='road';
+ const links=[['-running.png','运行'],['-log.png','日志'],['-probe.png','测点'],['-probe.csv','CSV'],['.json','记录']].map(([ext,title])=>'<a target="_blank" href="Qt实算/'+n+ext+'">'+title+'</a>').join('　');
+ const value=road?'移近量 '+r.metrics.closure[1]+' mm':'Fs '+r.metrics.factor_of_safety[1];
+ $('jobs').innerHTML+='<tr><td>'+(road?'巷道 B':'边坡 B')+'</td><td>'+r.zones+'</td><td>'+value+'</td><td>#'+r.probe+'　'+r.stress+' MPa</td><td>'+links+'</td></tr>';
+}
+render();
+</script></html>

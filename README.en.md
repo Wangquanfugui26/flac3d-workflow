@@ -1,5 +1,7 @@
 # flac3d-workflow
 
+**[Qt/VTK workbench preview](ui_engineering/README.md#quick-start)** · Open a saved workspace, press F5 to run the selected case with a local FLAC3D installation, and inspect the new 3D fields, sections and probe histories. This Windows source preview on `develop` runs separately from the 0.20.0 desktop entry point.
+
 **[Desktop workbench 0.20.0](docs/desktop.md)** · Run `flac3d-desktop` after installation. Import a surface profile or use the benched slope, rectangular or circular roadway examples. Edit bench heights, face angles and berm widths individually and see the overall slope angle. Inspect cells in 3D, replay recorded nodal motion, compare probes and export figures or animations. Install with `python -m pip install ".[video]"` for optional MP4 encoding. The UI is in Chinese.
 
 **[Save an analysis workspace](docs/desktop.md#保存与重开分析工作区)** · In a field or replay view, press Ctrl+Shift+S to save one or both cases. Open the `.fwz` file with Ctrl+O to resume the same section, scale, step and probe histories without rerunning the solver. [Example profile](examples/terrace_profile.csv) · [Verification](docs/verification-0.20.md)
